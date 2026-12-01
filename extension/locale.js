@@ -13,4 +13,17 @@
     const code = supportedLanguage(pageLanguage) ?? supportedLanguage(browserLanguage) ?? 'en';
     return { code, t: (zh, en) => code === 'zh' ? zh : en };
   };
+
+  archive.readPreferences = async () => {
+    const defaults = { language: 'auto', folderLayout: 'compact' };
+    try {
+      const stored = await chrome.storage.local.get(defaults);
+      return {
+        language: supportedLanguage(stored.language) ?? defaults.language,
+        folderLayout: stored.folderLayout === 'strict' ? 'strict' : defaults.folderLayout,
+      };
+    } catch {
+      return defaults;
+    }
+  };
 })();

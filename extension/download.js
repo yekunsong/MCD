@@ -1,12 +1,18 @@
-(() => {
+(async () => {
   'use strict';
 
   const app = globalThis.MoodleCourseArchive;
-  const { code, t } = app.createLanguage(document.documentElement.lang, navigator.language);
+  const panelId = 'moodle-course-archive-status';
+  if (app.running) return;
+  app.running = true;
+  const preferences = await app.readPreferences();
+  const { code, t } = app.createLanguage(
+    preferences.language === 'auto' ? document.documentElement.lang : preferences.language,
+    navigator.language,
+  );
   const encoder = new TextEncoder();
   const maxFileBytes = 256 * 1024 * 1024;
   const downloadable = new Set(['resource', 'folder', 'file']);
-  const panelId = 'moodle-course-archive-status';
   const signInAgain = t('请重新登录 Moodle。', 'Sign in to Moodle again.');
   const safeError = (error, fallback) => error instanceof Error && error.name !== 'TypeError' && error.message
     ? error.message
@@ -92,25 +98,53 @@
     document.getElementById(panelId)?.remove();
     const aside = document.createElement('aside');
     aside.id = panelId;
-    aside.setAttribute('role', 'status');
-    Object.assign(aside.style, {
-      position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483647',
-      background: '#fff', color: '#151921', border: '1px solid #526073', borderRadius: '8px',
-      boxShadow: '0 4px 16px #0003', font: '14px/1.5 system-ui, sans-serif',
-      maxWidth: 'min(460px, calc(100vw - 32px))', padding: '12px',
-    });
-    const message = document.createElement('span');
+    aside.lang = code;
+    const shadow = aside.attachShadow({ mode: 'open' });
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
+      :host {
+        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
+        box-sizing: border-box; width: min(420px, calc(100vw - 32px)); padding: 14px;
+        color: #152238; background: #fff; border: 1px solid #c7d3e2; border-radius: 12px;
+        box-shadow: 0 8px 28px #14233729; font: 14px/1.4 system-ui, sans-serif;
+      }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      p, dl, dd { margin: 0; }
+      p { overflow-wrap: anywhere; }
+      .message { font-weight: 600; }
+      button { flex: none; padding: 4px 10px; border: 1px solid #c7d3e2; border-radius: 6px;
+        background: #f4f7fc; color: inherit; font: inherit; cursor: pointer; }
+      button:hover { background: #e5edf8; }
+      button:focus-visible { outline: 2px solid #225eb6; outline-offset: 2px; }
+      dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+      dl div { padding: 7px 8px; background: #f1f5fb; border-radius: 6px; }
+      dt, .note { color: #455772; font-size: 12px; }
+      dd { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+      .note { margin-top: 10px; }
+      [hidden] { display: none; }
+      @media (max-width: 400px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    `);
+    shadow.adoptedStyleSheets = [style];
+    const header = document.createElement('header');
+    const message = document.createElement('p');
+    message.className = 'message';
+    message.setAttribute('role', 'status');
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = t('取消', 'Cancel');
-    button.style.marginInlineStart = '10px';
-    aside.append(message, button);
+    header.append(message, button);
+    const stats = document.createElement('dl');
+    stats.hidden = true;
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.hidden = true;
+    shadow.append(header, stats, note);
     document.body.append(aside);
-    return { aside, message, button };
+    return { aside, message, button, stats, note };
   }
 
-  function updateStatus(status, state, title) {
-    status.textContent = title;
+  function updateStatus(status, state, message, title = message) {
+    status.textContent = message;
     try {
       globalThis.chrome?.runtime?.sendMessage?.({ type: 'moodleExportStatus', state, title })?.catch(() => {});
     } catch {
@@ -175,7 +209,7 @@
       && normalized(name) === normalized(item.title) ? name : '';
   }
 
-  async function exportCourse(status, signal) {
+  async function exportCourse({ message: status, stats, note }, signal) {
     updateStatus(status, 'working', t('正在识别课程和章节…', 'Discovering the course and its sections…'));
     const context = {
       document,
@@ -266,7 +300,8 @@
           loginRequired = Boolean(result.loginRequired);
           const subdirectories = result.directories ?? [];
           if (result.files.length || subdirectories.length) {
-            const directZip = singleZipName(item, result);
+            const directZip = preferences.folderLayout === 'strict' && item.type === 'folder'
+              ? '' : singleZipName(item, result);
             const grouped = !directZip && (item.type === 'folder' || result.files.length > 1);
             const destination = grouped ? archive.directory(directory, label(activityIndex, item.title)) : directory;
             for (const path of subdirectories) archive.folderPath(destination, path);
@@ -311,10 +346,15 @@
     const warnings = course.warnings;
     if (!course.sections.length) throw new Error(warnings[0] || t('没有识别到课程章节。请打开课程首页后再试。', 'No sections found. Open the course homepage and try again.'));
     const { files, links, restricted, unrecognized, downloadIssues } = counts;
-    const summary = t(
-      `已归档文件 ${files} · 在线链接 ${links} · 受限活动 ${restricted} · 未识别入口 ${unrecognized} · 下载提示 ${downloadIssues} · 扫描提示 ${warnings.length}`,
-      `Files in ZIP ${files} · Online links ${links} · Restricted activities ${restricted} · Unrecognized links ${unrecognized} · Download issues ${downloadIssues} · Scan notes ${warnings.length}`,
-    );
+    const metrics = [
+      [t('已归档文件', 'Files in ZIP'), files],
+      [t('在线链接', 'Online links'), links],
+      [t('受限活动', 'Restricted activities'), restricted],
+      [t('未识别入口', 'Unrecognized links'), unrecognized],
+      [t('下载提示', 'Download issues'), downloadIssues],
+      [t('扫描提示', 'Scan notes'), warnings.length],
+    ];
+    const summary = metrics.map(([label, count]) => `${label} ${count}`).join(' · ');
     const partial = loginRequired || unrecognized > 0 || downloadIssues > 0 || warnings.length > 0;
     lines.splice(1, 0, summary, '');
     if (!files) lines.push(t('本次未下载到课件文件。', 'No course files were downloaded.'));
@@ -330,22 +370,29 @@
     const zip = app.createZip(archive.entries);
     save(zip, `${safeName(course.title)}${partial ? t('（有缺项）', ' (partial)') : ''}.zip`);
     const handedOff = t('ZIP 已交给浏览器。', 'ZIP sent to your browser.');
-    const details = partial ? t(` 详情见 ${indexName}。`, ` See ${indexName}.`) : '';
+    const details = partial ? t(`详情见 ${indexName}。`, `See ${indexName}.`) : '';
     const state = loginRequired ? 'login' : partial ? 'partial' : 'ready';
-    updateStatus(status, state, `${handedOff} ${summary}${details}${loginRequired ? ` ${signInAgain}` : ''}`);
-  }
-
-  if (app.running) {
-    document.getElementById(panelId)?.scrollIntoView({ block: 'nearest' });
-    return;
+    for (const [label, count] of metrics) {
+      const group = document.createElement('div');
+      const term = document.createElement('dt');
+      const value = document.createElement('dd');
+      term.textContent = label;
+      value.textContent = String(count);
+      group.append(term, value);
+      stats.append(group);
+    }
+    stats.hidden = false;
+    note.textContent = [details, loginRequired ? signInAgain : ''].filter(Boolean).join(' ');
+    note.hidden = !note.textContent;
+    const toolbarTitle = [handedOff, summary, note.textContent].filter(Boolean).join(' ');
+    updateStatus(status, state, handedOff, toolbarTitle);
   }
 
   const ui = panel();
   const controller = new AbortController();
-  app.running = true;
   ui.button.onclick = () => controller.abort();
   window.addEventListener('pagehide', () => controller.abort(), { once: true, signal: controller.signal });
-  void exportCourse(ui.message, controller.signal).catch((error) => {
+  void exportCourse(ui, controller.signal).catch((error) => {
     const state = controller.signal.aborted ? 'cancelled' : error?.name === 'MoodleLoginRequired' ? 'login' : 'error';
     const title = {
       cancelled: t('下载已取消。', 'Download cancelled.'),

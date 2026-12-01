@@ -4,7 +4,7 @@
   "version": "1",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
-  "permissions": ["activeTab", "scripting", "declarativeContent"],
+  "permissions": ["activeTab", "scripting", "declarativeContent", "storage"],
   "action": {
     "default_state": "disabled",
     "default_title": "__MSG_actionTitle__",
@@ -12,6 +12,10 @@
   },
   "icons": {
     "128": "icon.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "background": {
     "service_worker": "background.js"
