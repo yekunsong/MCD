@@ -1,6 +1,6 @@
 # MCD — Moodle 课程下载
 
-**[下载 MCD.zip](https://github.com/yekunsong/MCD/releases/download/install/MCD.zip)** · [English](README.md)
+**[下载 MCD.zip](https://github.com/yekunsong/MCD/releases/download/install/MCD.zip)** · [图文入门](docs/quick-start.zh-CN.md) · [English](README.md)
 
 在桌面版 Chrome 或 Edge 中一键下载 Moodle 课程资料。ZIP 保留课程原有的章节顺序和文件夹结构。
 

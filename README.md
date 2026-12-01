@@ -1,6 +1,6 @@
 # MCD — Moodle Course Downloader
 
-**[Download MCD.zip](https://github.com/yekunsong/MCD/releases/download/install/MCD.zip)** · [简体中文](README.zh-CN.md)
+**[Download MCD.zip](https://github.com/yekunsong/MCD/releases/download/install/MCD.zip)** · [Illustrated quick start](docs/quick-start.md) · [简体中文](README.zh-CN.md)
 
 Download Moodle course materials in one click on desktop Chrome or Edge. The ZIP keeps the course's section order and folder structure.
 
