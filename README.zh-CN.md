@@ -1,92 +1,75 @@
 # MCD — Moodle 课程下载
 
-**一键导出 Moodle 课程，按原有布局整理为 ZIP。**
+**[下载 MCD.zip](https://github.com/yekunsong/MCD/releases/download/install/MCD.zip)** · [English](README.md)
 
-[English](README.md) · [安装](#安装) · [浏览器兼容性](#浏览器兼容性) · [工作原理与架构](#工作原理与架构)
-
-![示例计算机图形学课程和右下角的导出结果面板](docs/images/course-export.png)
-
-*示例 Moodle 课程中的导出结果面板。*
+在桌面版 Chrome 或 Edge 中一键下载 Moodle 课程资料。ZIP 保留课程原有的章节顺序和文件夹结构。
 
 ## 安装
 
-1. 解压 `MCD.zip`，或找到项目里的 `extension/` 文件夹。
-2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。开启**开发者模式**，选择**加载已解压的扩展程序**。
-3. 选择直接包含 `manifest.json` 的文件夹。使用项目源码时，选择 `extension/`。
-4. 打开浏览器的扩展菜单，把 **MCD — Moodle 课程下载**固定到工具栏。
+1. 下载 `MCD.zip`，解压到一个可以长期保留的位置。
+2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。
+3. 开启**开发者模式 / Developer mode**，点**加载已解压的扩展程序 / Load unpacked**，选择解压后直接包含 `manifest.json` 的文件夹。
+4. 打开地址栏旁的**扩展菜单**，把 **MCD** 固定到工具栏。
 
-更新时，把新文件放进原来的安装目录，在扩展管理页点**重新加载**，再刷新已打开的 Moodle 页面。 [Chrome 安装说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge 安装说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
+更新时，重新下载并解压安装包，把解压出的文件覆盖到原先加载的文件夹，再到扩展管理页点**重新加载 / Reload**。
 
-## 导出课程
+## 下载课程
 
-在安装了扩展的浏览器中登录 Moodle，打开课程首页或章节页。图标变成**蓝色**后点一下，保留标签页直到浏览器开始保存 ZIP。其他页面上的图标为**灰色**。
+1. 在同一个浏览器中登录 Moodle，打开课程首页或章节页。
+2. 点一下工具栏上变为**蓝色的 MCD 图标**。保留页面，直到课程 ZIP 出现在浏览器的下载记录里。
+3. 解压课程 ZIP，打开 `课程目录.html` 或 `Course index.html`，查看文件、活动链接和下载缺项。
 
-解压后打开 `课程目录.html` 或 `Course index.html`，具体文件名取决于导出语言。目录可直接打开本地文件，也记录在线活动入口和下载缺项。
+![MCD 导出结果面板，显示已归档文件和在线活动链接的数量](docs/images/course-export.png)
 
-| Moodle 内容 | ZIP 里有什么 |
-| --- | --- |
-| 章节与嵌套章节 | 按课程顺序排列的文件夹 |
-| 文件和文件夹资源 | 原始文件与子目录 |
-| 作业（Assignment） | 作业入口，以及教师在作业查看页发布的 Moodle 附件和嵌入文件 |
-| 测验、测试等在线活动 | 有可用入口时，保留原活动链接 |
+<details>
+<summary>设置与导出范围</summary>
 
-## 浏览器兼容性
+右键 MCD 图标，选**扩展选项 / Extension options**。下载语言可选**自动识别**、**简体中文**或 **English**，修改后点击**保存**。自动模式先跟随 Moodle 页面，再跟随浏览器，最后默认用英文。
 
-| 桌面浏览器 | 支持情况 |
-| --- | --- |
-| Chrome、Edge | 项目支持目标，按上面的步骤安装。 |
-| Brave、Vivaldi、Opera | 可尝试通过 Chromium 扩展机制加载，本项目尚未逐项验证。 [Brave](https://support.brave.app/hc/en-us/articles/360017909112-How-can-I-add-extensions-to-Brave) · [Vivaldi](https://help.vivaldi.com/desktop/appearance-customization/extensions/) · [Opera](https://help.opera.com/en/extensions/testing/) |
-| Firefox | 需要移植。Firefox 缺少用于识别课程页和启用按钮的 `declarativeContent`。 [Firefox API 差异](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Chrome_incompatibilities#declarativecontent_api) |
-| Safari | 需要转换为 Safari Web Extension，并检查所用 API 的兼容性。 [Safari 打包说明](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari) |
+**紧凑布局**会把文件夹中唯一的同名 ZIP 直接放到所属章节下。需要保留这一层时，选**保留所有 Moodle 文件夹**。
 
-换浏览器或浏览器配置时，可能需要重新登录 Moodle。受组织管理的浏览器可能限制扩展安装或页面访问。浏览器的下载设置也会影响 ZIP 保存的位置和是否弹出保存对话框。
+MCD 会保存课件、文件夹和教师在作业查看页发布的附件。有可用入口时，测验等在线活动以链接保存。
 
-## 语言与 ZIP 布局
+![MCD 设置页，包含语言和 ZIP 目录布局选项](docs/images/extension-options.png)
 
-右键工具栏图标，打开**扩展选项 / Extension options**。语言可选**自动识别**、**简体中文**或 **English**，修改后点**保存**。自动模式优先跟随 Moodle 页面，其次跟随浏览器，最后默认用英文。所选语言用于下载面板和课程目录。浏览器里的扩展名称另行跟随浏览器语言。
+</details>
 
-**紧凑布局**把文件夹中唯一的同名 ZIP 直接放到所属章节下。**保留所有 Moodle 文件夹**会保留这一层目录。
+<details>
+<summary>浏览器兼容性与常见问题</summary>
 
-![扩展设置页的语言和 ZIP 布局选项](docs/images/extension-options.png)
+- **提示找不到清单。** 选择直接包含 `manifest.json` 的文件夹。
+- **MCD 图标是灰色的。** 登录 Moodle，打开课程首页或章节页。更新后重新加载扩展，再刷新 Moodle 页面。
+- **缺少某个文件。** 查课程目录中的访问限制、登录失效或 256 MiB 容量提示。第三方链接和仅在提交页显示的资料可从原活动查看。
 
-## 工作原理与架构
+项目支持 Chrome 和 Edge。Brave、Vivaldi、Opera 可以尝试加载 Chromium 扩展。Firefox 和 Safari 需要单独适配。 [Firefox API 差异](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Chrome_incompatibilities#declarativecontent_api) · [Safari 扩展打包说明](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari)
+
+</details>
+
+<details>
+<summary>工作原理与开发</summary>
 
 ```mermaid
 flowchart LR
-    A["点击工具栏图标"] --> B["读取课程结构"]
-    B --> C["下载文件并收集在线入口"]
-    C --> D["生成 ZIP 与课程目录"]
-    D --> E["交给浏览器保存"]
+    A["点击工具栏图标"] --> B["读取 Moodle 课程结构"]
+    B --> C["下载文件并收集链接"]
+    C --> D["生成 ZIP 和课程目录"]
 ```
 
-后台脚本通过课程 URL 和 Moodle 页面结构判断是否启用图标。用户点击后，扩展通过 `activeTab` 临时访问当前标签页。优先读取 Moodle 的课程状态，取不到时从渲染出的课程页面读取结构。文件使用当前会话从同一 Moodle 站点下载，ZIP 在浏览器本地生成，设置保存在本机。
+用户点击工具栏图标后，MCD 临时访问当前标签页。文件使用当前登录会话从同一 Moodle 站点读取，ZIP 在浏览器内生成，设置保存在本机。
 
 | `extension/` 中的文件 | 职责 |
 | --- | --- |
-| `background.js` | 识别课程页、更新工具栏状态并启动导出 |
-| `discover.js` | 读取课程结构、章节顺序和活动入口 |
-| `files.js` | 下载原生文件、文件夹内容和作业附件 |
-| `download.js` | 调度导出、显示进度、安排归档路径和生成课程目录 |
-| `zip.js` | 在浏览器内写入 ZIP |
-| `options.html`、`options.js`、`locale.js`、`_locales/` | 设置页面、语言选择和浏览器界面翻译 |
+| `background.js` | 识别课程页和控制工具栏按钮 |
+| `discover.js`、`files.js` | 读取章节、下载受支持的文件 |
+| `download.js`、`zip.js` | 调度导出、显示进度、生成 ZIP 和课程目录 |
+| `options.html`、`options.js`、`locale.js`、`_locales/` | 设置与翻译 |
 
-## 常见问题
-
-| 现象 | 排查方式 |
-| --- | --- |
-| 提示找不到清单 | 选择直接包含 `manifest.json` 的目录。 |
-| 图标一直是灰色 | 登录 Moodle 并打开课程首页或章节页。更新后重新加载扩展，再刷新页面。 |
-| 面板显示已发送 ZIP，但找不到文件 | 检查浏览器下载记录和等待确认的保存对话框。 |
-| 缺少某个文件 | 查课程目录中的访问限制、登录失效或 256 MiB 容量提示。外部链接或提交页专有资料可从原活动入口查看。 |
-
-## 开发
-
-扩展使用原生 JavaScript、HTML 和 CSS，可直接加载 `extension/`。在项目目录用 Node.js 运行回归测试。
+开发时可直接加载 `extension/`。在项目根目录用 Node.js 运行测试。
 
 ```sh
 node --test "tests/*.test.cjs"
 ```
 
-## 许可证
+</details>
 
-扩展源码和文档采用 [MIT 许可证](LICENSE)。下载的课程材料沿用各自的授权条款。
+[MIT 许可证](LICENSE)。下载的课程资料沿用各自的授权条款。
