@@ -86,3 +86,7 @@ The extension uses plain JavaScript, HTML, and CSS. Load `extension/` directly a
 ```sh
 node --test "tests/*.test.cjs"
 ```
+
+## License
+
+The extension and its documentation use the [MIT License](LICENSE). Downloaded course materials retain their own terms.

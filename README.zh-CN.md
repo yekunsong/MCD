@@ -86,3 +86,7 @@ flowchart LR
 ```sh
 node --test "tests/*.test.cjs"
 ```
+
+## 许可证
+
+扩展源码和文档采用 [MIT 许可证](LICENSE)。下载的课程材料沿用各自的授权条款。
