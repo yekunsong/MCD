@@ -4,6 +4,8 @@
   const archive = (globalThis.MoodleCourseArchive ??= {});
   const login = archive.moodleLogin;
   const folderSelector = '.foldertree, [id^="folder_tree"], [data-region="folder-tree"]';
+  const assignmentRoute = /\/mod\/assign\/view\.php$/;
+  const assignmentAttachmentAreas = new Set(['introattachment', 'activityattachment']);
   const markupLimit = 4 * 1024 * 1024;
   const decoder = new TextDecoder();
   const originalPages = new WeakMap();
@@ -36,6 +38,10 @@
     const [context, component, area, ...suffix] = route[1] ? parts.map(decodeSegment) : parts;
     if (!/^\d+$/.test(context) || !component || !area || !suffix.length) return null;
     return { context, component, area, suffix };
+  }
+
+  function validFilePath(path) {
+    return path.length > 0 && path.every(part => part && !/^\.{1,2}$/.test(part) && !/[/\\]/.test(part));
   }
 
   function parseMarkup(document, bytes) {
@@ -239,7 +245,7 @@
     return directories;
   }
 
-  async function loadFolderPage(address, options) {
+  async function loadPage(address, options) {
     const { response, finalUrl } = await request(address, options);
     const body = await readBytes(response, markupLimit, options);
     const problem = pageProblem(decoder.decode(body.subarray(0, 64 * 1024)), options.t);
@@ -250,13 +256,13 @@
   function loadOriginalPage(address, options) {
     // In Moodle 4.5, the legacy TreeView omits unexpanded children from the live DOM.
     // Any inline folder in this course page can reuse a single clean copy of its HTML.
-    if (!options.signal) return loadFolderPage(address, options);
+    if (!options.signal) return loadPage(address, options);
     let pages = originalPages.get(options.signal);
     if (!pages) {
       pages = new Map();
       originalPages.set(options.signal, pages);
     }
-    if (!pages.has(address.href)) pages.set(address.href, loadFolderPage(address, options));
+    if (!pages.has(address.href)) pages.set(address.href, loadPage(address, options));
     return pages.get(address.href);
   }
 
@@ -270,7 +276,7 @@
       const file = address && pluginFile(address);
       if (file?.component !== 'mod_folder' || file.area !== 'content') continue;
       const [itemId, ...path] = file.suffix;
-      if (!/^\d+$/.test(itemId) || !path.length || path.some(part => !part || /^[.]{1,2}$/.test(part) || /[/\\]/.test(part))) {
+      if (!/^\d+$/.test(itemId) || !validFilePath(path)) {
         issues.push(t('文件夹内有一个无法解析的文件路径。', 'A file path in the folder could not be read.'));
         continue;
       }
@@ -290,9 +296,26 @@
     return { entries, issues };
   }
 
+  async function collectEntries(item, entries, issues, options, loginRequired = false) {
+    const files = [];
+    let remaining = options.maxBytes;
+    for (const { address, path } of entries) {
+      if (loginRequired) break;
+      try {
+        const file = await receiveFile(address, item, { ...options, maxBytes: remaining }, false);
+        remaining -= file.bytes.byteLength;
+        files.push({ path, bytes: file.bytes });
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        issues.push(`${path.join('/')} — ${error.message}`);
+        loginRequired = error.name === 'MoodleLoginRequired';
+      }
+    }
+    return { files, issues, ...(loginRequired ? { loginRequired: true } : {}) };
+  }
+
   async function collectFolder(item, options) {
     const { t } = options;
-    const files = [];
     const warnings = [];
     const localRoot = item.inlineRoot ?? options.document.getElementById(`module-${item.id}`);
     let base = item.inlineUrl ?? options.url;
@@ -321,8 +344,8 @@
 
     if (!tree && item.url) {
       const address = fromSameSite(item.url, base, options.origin);
-      if (!address) return { files, issues: [t('文件夹链接不属于当前 Moodle。', 'The folder link is outside this Moodle site.')] };
-      const { page, finalUrl } = await loadFolderPage(address, options);
+      if (!address) return { files: [], issues: [t('文件夹链接不属于当前 Moodle。', 'The folder link is outside this Moodle site.')] };
+      const { page, finalUrl } = await loadPage(address, options);
       const activity = page.getElementById(`module-${item.id}`);
       const standalone = /\/mod\/folder\/view\.php$/.test(finalUrl.pathname);
       const root = activity ?? (standalone ? page.querySelector('#region-main, [role="main"]') ?? page : null);
@@ -330,24 +353,56 @@
       base = finalUrl.href;
     }
 
-    if (!tree) return { files, issues: [t('未找到此 Moodle 文件夹的文件树。', 'No file tree was found for this Moodle folder.')] };
+    if (!tree) return { files: [], issues: [t('未找到此 Moodle 文件夹的文件树。', 'No file tree was found for this Moodle folder.')] };
     const { entries, issues } = folderEntries(tree, base, options.origin, t);
     issues.unshift(...warnings);
-    let remaining = options.maxBytes;
-    for (const { address, path } of entries) {
-      if (loginRequired) break;
-      try {
-        const file = await receiveFile(address, item, { ...options, maxBytes: remaining }, false);
-        remaining -= file.bytes.byteLength;
-        files.push({ path, bytes: file.bytes });
-      } catch (error) {
-        options.signal?.throwIfAborted();
-        issues.push(`${path.join('/')} — ${error.message}`);
-        loginRequired = error.name === 'MoodleLoginRequired';
-      }
+    return { ...await collectEntries(item, entries, issues, options, loginRequired),
+      directories: folderDirectories(tree, entries), fileCount: entries.length };
+  }
+
+  async function collectAssignment(item, options) {
+    const { origin, t } = options;
+    const overview = fromSameSite(item.url, options.url, origin);
+    const id = String(item.id);
+    const action = overview?.searchParams.get('action');
+    if (item.restricted || !overview || !assignmentRoute.test(overview.pathname)
+      || !/^\d+$/.test(id) || overview.searchParams.get('id') !== id || (action && action !== 'view')) {
+      return { files: [], issues: [] };
     }
-    return { files, issues, directories: folderDirectories(tree, entries), fileCount: entries.length,
-      ...(loginRequired ? { loginRequired } : {}) };
+    overview.search = new URLSearchParams({ id });
+    const { page, finalUrl } = await loadPage(overview, options);
+    const finalAction = finalUrl.searchParams.get('action');
+    if (finalUrl.pathname !== overview.pathname || finalUrl.searchParams.get('id') !== id || (finalAction && finalAction !== 'view')) {
+      throw new Error(t('Moodle 未返回该作业的查看页。', 'Moodle did not return the overview for this assignment.'));
+    }
+
+    const entries = [];
+    const issues = [];
+    const seen = new Set();
+    const pluginRoute = finalUrl.pathname.replace(assignmentRoute, '/pluginfile.php');
+    const main = page.querySelector('#region-main, [role="main"], main') ?? page;
+    const attachments = main.querySelectorAll('a[href], img[src], audio[src], video[src], source[src], iframe[src], embed[src], object[data]');
+    for (const element of attachments) {
+      if (element.closest('[hidden], [aria-hidden="true"]')) continue;
+      const link = element.getAttribute('href') ?? element.getAttribute('src') ?? element.getAttribute('data');
+      const address = fromSameSite(link, finalUrl.href, origin);
+      if (!address || address.searchParams.has('preview')
+        || (address.pathname !== pluginRoute && !address.pathname.startsWith(`${pluginRoute}/`))) continue;
+      const file = pluginFile(address);
+      if (file?.component !== 'mod_assign') continue;
+      let path = file.suffix;
+      if (assignmentAttachmentAreas.has(file.area) && path[0] === '0') path = path.slice(1);
+      else if (file.area !== 'intro') continue;
+      if (!validFilePath(path)) {
+        issues.push(t('有一个作业附件的路径无法解析。', 'An assignment attachment path could not be read.'));
+        continue;
+      }
+      const key = JSON.stringify([file.context, file.area, path]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ address, path });
+    }
+    return collectEntries(item, entries, issues, options);
   }
 
   archive.collectActivityFiles = async (item, { document, url, fetch, signal, maxBytes, t = (zh) => zh }) => {
@@ -356,6 +411,7 @@
     const options = { document, url: current.href, origin: current.origin, fetch, signal, maxBytes: limit, t };
     try {
       if (item.type === 'folder') return await collectFolder(item, options);
+      if (item.type === 'online' && item.module === 'assign') return await collectAssignment(item, options);
       if (item.type !== 'resource' && item.type !== 'file') return { files: [], issues: [] };
       const address = fromSameSite(item.url, item.inlineUrl ?? options.url, options.origin);
       if (!address) return { files: [], issues: [t('课件链接不属于当前 Moodle，或没有可用的文件链接。',

@@ -13,6 +13,7 @@
   const encoder = new TextEncoder();
   const maxFileBytes = 256 * 1024 * 1024;
   const downloadable = new Set(['resource', 'folder', 'file']);
+  const canReadAssignment = item => item.type === 'online' && item.module === 'assign' && Boolean(item.url) && !item.restricted;
   const signInAgain = t('请重新登录 Moodle。', 'Sign in to Moodle again.');
   const safeError = (error, fallback) => error instanceof Error && error.name !== 'TypeError' && error.message
     ? error.message
@@ -190,7 +191,7 @@
 
   function countActivities(section) {
     return section.items.reduce((total, item) => total + (
-      item.type === 'section' ? countActivities(item.section) : Number(downloadable.has(item.type))
+      item.type === 'section' ? countActivities(item.section) : Number(downloadable.has(item.type) || canReadAssignment(item))
     ), 0);
   }
 
@@ -282,7 +283,10 @@
           lines.push(`${indent}     ${note}`);
           detail(escapeHtml(note));
         };
-        if (!downloadable.has(item.type)) {
+        const assignment = canReadAssignment(item);
+        if (downloadable.has(item.type)) {
+          html.push(`<li>${escapeHtml(title)}`);
+        } else {
           const url = publicLink(item.url);
           html.push(`<li>${url ? htmlLink(url, title) : escapeHtml(title)}`);
           if (item.text && printable(item.text) !== title) {
@@ -301,11 +305,12 @@
             counts.unrecognized++;
             addNote(t('未识别到此活动的入口。', 'No link was recognized for this activity.'));
           }
-          html.push('</li>');
-          continue;
+          if (!assignment) {
+            html.push('</li>');
+            continue;
+          }
         }
 
-        html.push(`<li>${escapeHtml(title)}`);
         const addDownloadIssue = (issue) => {
           counts.downloadIssues++;
           addNote(issue);
@@ -324,9 +329,9 @@
           loginRequired = Boolean(result.loginRequired);
           const subdirectories = result.directories ?? [];
           if (result.files.length || subdirectories.length) {
-            const directZip = preferences.folderLayout === 'strict' && item.type === 'folder'
+            const directZip = assignment || (preferences.folderLayout === 'strict' && item.type === 'folder')
               ? '' : singleZipName(item, result);
-            const grouped = !directZip && (item.type === 'folder' || result.files.length > 1);
+            const grouped = !directZip && (assignment || item.type === 'folder' || result.files.length > 1);
             const destination = grouped ? archive.directory(directory, label(activityIndex, item.title)) : directory;
             for (const path of subdirectories) archive.folderPath(destination, path);
             for (const { path, bytes } of result.files) {
@@ -342,7 +347,7 @@
               remainingBytes -= bytes.byteLength;
               counts.files++;
             }
-          } else if (!result.issues.length && !loginRequired) {
+          } else if (!assignment && !result.issues.length && !loginRequired) {
             if (item.type === 'folder') {
               const emptyFolder = archive.directory(directory, label(activityIndex, item.title));
               const note = t('（空文件夹）', ' (empty folder)');
