@@ -12,13 +12,13 @@
     heading: 'Moodle 课程下载设置',
     languageLabel: '下载界面语言',
     auto: '自动识别',
-    languageHelp: '自动模式优先使用 Moodle 页面语言，其次使用浏览器语言。',
-    layoutLabel: 'ZIP 文件夹布局',
+    languageHelp: '自动模式优先跟随 Moodle，其次跟随浏览器。',
+    layoutLabel: 'ZIP 目录布局',
     compact: '紧凑布局',
     strict: '保留所有 Moodle 文件夹',
-    layoutHelp: '紧凑布局会把只含一个同名 ZIP 的文件夹活动放平，ZIP 直接放在该课程章节下。',
+    layoutHelp: '如果文件夹只含一个同名 ZIP，紧凑布局会把它直接放在对应章节下。',
     save: '保存',
-    toolbarHelp: '打开浏览器的扩展菜单，把 Moodle 课程下载固定到工具栏，就能在课程页一键下载。',
+    toolbarHelp: '在浏览器扩展菜单中固定此扩展，即可在课程页一键下载。',
   };
   const labels = Object.entries(texts).map(([id, zh]) => [byId(id), zh, byId(id).textContent]);
 

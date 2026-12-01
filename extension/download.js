@@ -103,26 +103,49 @@
     const style = new CSSStyleSheet();
     style.replaceSync(`
       :host {
-        position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
-        box-sizing: border-box; width: min(420px, calc(100vw - 32px)); padding: 14px;
-        color: #152238; background: #fff; border: 1px solid #c7d3e2; border-radius: 12px;
-        box-shadow: 0 8px 28px #14233729; font: 14px/1.4 system-ui, sans-serif;
+        --ink: #212827;
+        --muted: #565e5c;
+        --line: #dedfda;
+        --quiet: #f5f5f2;
+        --accent: #20536d;
+        color-scheme: light;
+        position: fixed;
+        inset: auto 16px 16px auto;
+        z-index: 2147483647;
+        box-sizing: border-box;
+        width: min(384px, calc(100vw - 32px));
+        max-height: calc(100vh - 32px);
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: #fff;
+        color: var(--ink);
+        box-shadow: 0 2px 6px #18231f12, 0 10px 26px #18231f1c;
+        font: 13px/1.45 system-ui, sans-serif;
       }
-      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 15px; }
       p, dl, dd { margin: 0; }
       p { overflow-wrap: anywhere; }
-      .message { font-weight: 600; }
-      button { flex: none; padding: 4px 10px; border: 1px solid #c7d3e2; border-radius: 6px;
-        background: #f4f7fc; color: inherit; font: inherit; cursor: pointer; }
-      button:hover { background: #e5edf8; }
-      button:focus-visible { outline: 2px solid #225eb6; outline-offset: 2px; }
-      dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
-      dl div { padding: 7px 8px; background: #f1f5fb; border-radius: 6px; }
-      dt, .note { color: #455772; font-size: 12px; }
-      dd { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
-      .note { margin-top: 10px; }
+      .message { display: grid; grid-template-columns: 7px minmax(0, 1fr); gap: 9px; font-weight: 600; }
+      .message::before { content: ''; inline-size: 7px; block-size: 7px; margin-top: .48em;
+        border-radius: 50%; background: var(--accent); }
+      .message[data-state='ready']::before { background: #3d7157; }
+      .message:is([data-state='partial'], [data-state='login'], [data-state='error'])::before { background: #a45d24; }
+      .message[data-state='cancelled']::before { background: var(--muted); }
+      button { flex: none; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line);
+        border-radius: 5px; background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+      button:hover { background: var(--quiet); }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px;
+        padding: 0 15px 12px; border-top: 1px solid var(--line); }
+      dt, .note { color: var(--muted); font-size: 12px; }
+      dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+      dl > :nth-child(-n+2) { padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
+      dl > :nth-child(-n+2) dd { font-size: 24px; line-height: 1.3; }
+      dl > :nth-child(n+3) { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-top: 7px; }
+      .note { padding: 9px 15px; border-top: 1px solid var(--line); background: var(--quiet); }
       [hidden] { display: none; }
-      @media (max-width: 400px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 350px) { dl > :nth-child(n+3) { grid-column: 1 / -1; } }
     `);
     shadow.adoptedStyleSheets = [style];
     const header = document.createElement('header');
@@ -144,6 +167,7 @@
   }
 
   function updateStatus(status, state, message, title = message) {
+    status.dataset.state = state;
     status.textContent = message;
     try {
       globalThis.chrome?.runtime?.sendMessage?.({ type: 'moodleExportStatus', state, title })?.catch(() => {});
