@@ -1,4 +1,4 @@
-# Moodle Course Downloader
+# MCD — Moodle Course Downloader
 
 **Save a Moodle course as a ZIP that follows its original layout.**
 
@@ -10,10 +10,10 @@
 
 ## Install
 
-1. Extract `Moodle-Course-Downloader.zip`, or find the `extension/` directory in the project.
+1. Extract `MCD.zip`, or find the `extension/` directory in the project.
 2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge. Turn on **Developer mode** and select **Load unpacked**.
 3. Choose the folder that directly contains `manifest.json`. In the project, that folder is `extension/`.
-4. Open the browser's Extensions menu and pin **Moodle Course Downloader**.
+4. Open the browser's Extensions menu and pin **MCD — Moodle Course Downloader**.
 
 To update, put the new files in the original installation folder, select **Reload** on the extensions page, then refresh open Moodle tabs. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge installation guide](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
 

@@ -1,12 +1,12 @@
 {
   "extensionName": {
-    "message": "Moodle Course Downloader"
+    "message": "MCD — Moodle Course Downloader"
   },
   "extensionDescription": {
     "message": "Save course files and activity links in a ZIP organized by Moodle's sections and folders."
   },
   "actionTitle": {
-    "message": "Moodle course download (available on course pages)"
+    "message": "MCD — Download Moodle course"
   },
   "actionWorking": {
     "message": "Starting the course download…"

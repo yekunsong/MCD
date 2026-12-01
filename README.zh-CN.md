@@ -1,4 +1,4 @@
-# Moodle 课程下载
+# MCD — Moodle 课程下载
 
 **一键导出 Moodle 课程，按原有布局整理为 ZIP。**
 
@@ -10,10 +10,10 @@
 
 ## 安装
 
-1. 解压 `Moodle-Course-Downloader.zip`，或找到项目里的 `extension/` 文件夹。
+1. 解压 `MCD.zip`，或找到项目里的 `extension/` 文件夹。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。开启**开发者模式**，选择**加载已解压的扩展程序**。
 3. 选择直接包含 `manifest.json` 的文件夹。使用项目源码时，选择 `extension/`。
-4. 打开浏览器的扩展菜单，把 **Moodle 课程下载 / Moodle Course Downloader** 固定到工具栏。
+4. 打开浏览器的扩展菜单，把 **MCD — Moodle 课程下载**固定到工具栏。
 
 更新时，把新文件放进原来的安装目录，在扩展管理页点**重新加载**，再刷新已打开的 Moodle 页面。 [Chrome 安装说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge 安装说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
 

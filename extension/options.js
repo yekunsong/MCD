@@ -9,7 +9,7 @@
   const save = byId('save');
   const feedback = byId('feedback');
   const texts = {
-    heading: 'Moodle 课程下载设置',
+    heading: 'MCD 设置',
     languageLabel: '下载界面语言',
     auto: '自动识别',
     languageHelp: '自动模式优先跟随 Moodle，其次跟随浏览器。',
