@@ -1,0 +1,6 @@
+*.crx
+*.pem
+*.zip
+.env
+.env.*
+node_modules/

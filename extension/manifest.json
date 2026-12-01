@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Moodle 课程下载",
+  "version": "1",
+  "description": "从当前 Moodle 课程导出按原有章节和文件夹组织的课件 ZIP。",
+  "permissions": ["activeTab", "scripting", "declarativeContent"],
+  "action": {
+    "default_title": "下载本课程",
+    "default_icon": "icon.png"
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
