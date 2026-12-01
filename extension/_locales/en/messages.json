@@ -1,0 +1,11 @@
+{
+  "extensionName": {
+    "message": "Moodle Course Downloader"
+  },
+  "extensionDescription": {
+    "message": "Save course files and activity links in a ZIP organized by Moodle's sections and folders."
+  },
+  "actionTitle": {
+    "message": "Download this course"
+  }
+}

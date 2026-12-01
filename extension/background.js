@@ -43,7 +43,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   try {
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      files: ['discover.js', 'files.js', 'zip.js', 'download.js'],
+      files: ['locale.js', 'discover.js', 'files.js', 'zip.js', 'download.js'],
     });
   } catch {
     // The tab may have been closed or navigated during injection.

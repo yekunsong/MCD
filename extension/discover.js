@@ -6,20 +6,36 @@
   const activitySelector = '[data-for="cmitem"], li.activity, [id^="module-"].activity';
   const folderSelector = '.foldertree, [id^="folder_tree"], [data-region="folder-tree"]';
   const lessonRoute = /^(.*)\/course\/(view|section)\.php$/;
-  const modRoute = /\/mod\/([a-z][a-z0-9_]*)\/view\.php$/;
+  const modRoute = /^\/mod\/([a-z][a-z0-9_]*)\/(?:view|index)\.php$/;
   const fileRoute = /\/pluginfile\.php(?:\/|$)/;
   const displayText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-  const unavailable = (activity) => [false, 0, '0'].includes(activity.uservisible)
-    || [true, 1, '1'].includes(activity.stealth);
+  const disabled = (value) => [false, 0, '0', 'false'].includes(value);
+  const enabled = (value) => [true, 1, '1', 'true'].includes(value);
+  const hidden = (activity) => disabled(activity.visible) || enabled(activity.stealth);
+  const unavailable = (activity) => hidden(activity) || disabled(activity.uservisible);
 
   function webUrl(value, base) {
-    if (!value || String(value).startsWith('#')) return null;
+    if (typeof value !== 'string' || !value.trim() || value.trim().startsWith('#')) return null;
     try {
       const target = new URL(value, base);
       return /^https?:$/.test(target.protocol) && !target.username && !target.password ? target : null;
     } catch {
       return null;
     }
+  }
+
+  function moduleLink(value, page) {
+    const target = webUrl(value, page);
+    const root = page.pathname.match(lessonRoute)?.[1];
+    if (root === undefined || target?.origin !== page.origin || !target.pathname.startsWith(`${root}/mod/`)) return null;
+    const module = target.pathname.slice(root.length).match(modRoute)?.[1];
+    const id = target.searchParams.get('id');
+    if (!module || !/^\d+$/.test(id ?? '')) return null;
+    return {id, module, target};
+  }
+
+  function onlineItem({id, module, title, url, restricted}) {
+    return {id, type: 'online', module: module || 'activity', title, url, ...(restricted ? {restricted: true} : {})};
   }
 
   function plainTitle(value, document) {
@@ -33,9 +49,9 @@
       ?? document.querySelector('#region-main, main, [role="main"]');
   }
 
-  function courseContext(document, page) {
+  function courseContext(document, page, t) {
     const route = page.pathname.match(lessonRoute);
-    if (!route) throw new Error('请打开 Moodle 课程首页后再下载。');
+    if (!route) throw new Error(t('请打开 Moodle 课程首页后再下载。', 'Open the Moodle course home before downloading.'));
     const homeLink = [...document.querySelectorAll('#page-navbar a[href], .breadcrumb a[href]')]
       .find((link) => {
         const target = webUrl(link.getAttribute('href'), page);
@@ -46,11 +62,11 @@
       : document.body?.className.match(/(?:^|\s)course-(\d+)(?=\s|$)/)?.[1]
         ?? webUrl(homeLink?.getAttribute('href'), page)?.searchParams.get('id');
     if (!/^\d+$/.test(courseId ?? '') || Number(courseId) < 1 || !courseMain(document)) {
-      throw new Error('请先登录 Moodle，再打开课程首页。');
+      throw new Error(t('请先登录 Moodle，再打开课程首页。', 'Sign in to Moodle and open the course home.'));
     }
     const header = document.querySelector('#page-header h1, .page-header-headings h1, [data-region="course-title"]');
     const name = route[2] === 'section' ? homeLink?.textContent ?? header?.textContent : header?.textContent;
-    return {root: route[1], courseId, title: displayText(name) || displayText(document.title) || `课程 ${courseId}`};
+    return {root: route[1], courseId, title: displayText(name) || displayText(document.title) || t(`课程 ${courseId}`, `Course ${courseId}`)};
   }
 
   function pageSessionKey(document, page, root) {
@@ -106,39 +122,59 @@
     return displayText(copy.textContent);
   }
 
-  function fileLink(link, page) {
+  function fileLink(link, page, t) {
     const target = webUrl(link.getAttribute('href'), page);
     if (target?.origin !== page.origin || !fileRoute.test(target.pathname)) return null;
-    return {id: `link:${target.href}`, title: headingText(link) || '课程附件', type: 'file', url: target.href};
+    return {id: `link:${target.href}`, title: headingText(link) || t('课程附件', 'Course attachment'), type: 'file', url: target.href};
   }
 
-  function activityItem(node, page) {
-    const a = node.querySelector('a.aalink[href], .activityname a[href], .instancename a[href]')
-      ?? [...node.querySelectorAll('a[href]')].find((link) => {
-        const url = webUrl(link.getAttribute('href'), page);
-        return url?.origin === page.origin && modRoute.test(url.pathname);
-      });
-    const target = webUrl(a?.getAttribute('href'), page);
-    const module = node.dataset.modname || node.className.match(/(?:^|\s)modtype_(\w+)/)?.[1]
-      || (target?.origin === page.origin ? target.pathname.match(modRoute)?.[1] : '');
-    const id = node.dataset.id || node.id.match(/^module-(\d+)$/)?.[1] || target?.searchParams.get('id');
+  function linkedActivity(link, page, t) {
+    const candidate = moduleLink(link.getAttribute('href'), page);
+    if (!candidate) return null;
+    const {id, module, target} = candidate;
+    const title = headingText(link) || t('课程活动', 'Course activity');
+    const entry = {id, module, title, url: target.href};
+    return module === 'folder' || module === 'resource' ? {...entry, type: module} : onlineItem(entry);
+  }
+
+  function activityItem(node, page, t) {
+    if (node.closest('.hiddenactivity, [data-orphan="true"], [hidden], [aria-hidden="true"]')
+      || node.querySelector('[data-region="activity-card"].hiddenactivity')) return [];
+    const primary = node.querySelector('.activityname a[href], .instancename a[href], a.aalink[href]');
+    const idInMarkup = node.dataset.id || node.id.match(/^module-(\d+)$/)?.[1];
+    const moduleInMarkup = node.dataset.modname || node.className.match(/(?:^|\s)modtype_(\w+)/)?.[1];
+    const links = [...(primary ? [primary] : []), ...node.querySelectorAll('a[href]')];
+    const a = links.find((link) => {
+      const candidate = moduleLink(link.getAttribute('href'), page);
+      return candidate && (!idInMarkup || candidate.id === idInMarkup)
+        && (!moduleInMarkup || candidate.module === moduleInMarkup);
+    });
+    const candidate = moduleLink(a?.getAttribute('href'), page);
+    const module = moduleInMarkup || candidate?.module || '';
+    const id = idInMarkup || candidate?.id;
+    const primaryUrl = webUrl(primary?.getAttribute('href'), page);
+    const directFile = primaryUrl?.origin === page.origin && fileRoute.test(primaryUrl.pathname);
+    const target = candidate?.target ?? (directFile || module === 'url' && primaryUrl?.origin !== page.origin ? primaryUrl : null);
+    const restricted = !target && Boolean(node.querySelector('.availabilityinfo, .availability, [data-region="availability"]'));
     const title = headingText(node.querySelector('.instancename, .activityname, [data-activityname]'))
-      || headingText(a) || headingText(node.querySelector('.activity-description, .contentwithoutlink, .no-overflow'))
-      || module || '课程活动';
+      || headingText(a ?? primary) || headingText(node.querySelector('.activity-description, .contentwithoutlink, .no-overflow'))
+      || module || t('课程活动', 'Course activity');
+    if (restricted) return [onlineItem({id, module, title, restricted: true})];
     if (module === 'resource' || module === 'folder') {
       const inlineRoot = module === 'folder' && node.querySelector(folderSelector) ? node : undefined;
       if (!target && !inlineRoot) return [];
-      return [{id, type: module, title, url: target?.href, inlineRoot, inlineUrl: page.href}];
+      return [{id, type: module, module, title, url: target?.href, inlineRoot, inlineUrl: page.href}];
     }
     if (module === 'label') {
       const text = headingText(node.querySelector('.activity-description, .contentwithoutlink') ?? node);
-      return [{id, type: 'text', title, text}, ...[...node.querySelectorAll('a[href]')].map((link) => fileLink(link, page)).filter(Boolean)];
+      const attachments = [...node.querySelectorAll('a[href]')].map((link) => fileLink(link, page, t) ?? linkedActivity(link, page, t)).filter(Boolean);
+      return [{id, type: 'text', module, title, text}, ...attachments];
     }
-    if (target?.origin === page.origin && fileRoute.test(target.pathname)) return [{id, type: 'file', title, url: target.href}];
-    return [{id, type: 'online', title, url: target?.href}];
+    if (directFile && target === primaryUrl) return [{id, type: 'file', title, url: target.href}];
+    return [onlineItem({id, module, title, url: target?.href})];
   }
 
-  function readDomSections(document, page) {
+  function readDomSections(document, page, t) {
     const main = courseMain(document);
     if (!main) return [];
     const nodes = [...main.querySelectorAll(sectionSelector)].filter((node) => !node.closest('[data-orphan="true"]'));
@@ -149,7 +185,8 @@
       const id = node.dataset.id || (number !== undefined ? `number:${number}` : 'page');
       const heading = [...node.querySelectorAll('.sectionname, [data-for="section_title"], h2, h3')]
         .find((candidate) => candidate.closest(sectionSelector) === (node === main ? null : node));
-      const title = displayText(node.dataset.sectionname) || headingText(heading) || (number ? `章节 ${number}` : '课程内容');
+      const title = displayText(node.dataset.sectionname) || headingText(heading)
+        || (number ? t(`章节 ${number}`, `Section ${number}`) : t('课程内容', 'Course content'));
       sections.set(node, {id, number, title, heading, node, items: []});
     }
 
@@ -164,16 +201,12 @@
       const activity = node.closest(activitySelector);
       if (node === activity) {
         if (!node.parentElement?.closest(activitySelector) || node.parentElement.closest(activitySelector).closest(sectionSelector) !== owner.node) {
-          owner.items.push(...activityItem(node, page));
+          owner.items.push(...activityItem(node, page, t));
         }
       } else if (!activity && node.matches('a[href]')) {
-        const target = webUrl(node.getAttribute('href'), page);
-        const module = target?.origin === page.origin ? target.pathname.match(modRoute)?.[1] : null;
-        const item = fileLink(node, page);
+        if (node.closest('.hiddenactivity, [data-orphan="true"], [hidden], [aria-hidden="true"]')) continue;
+        const item = fileLink(node, page, t) ?? linkedActivity(node, page, t);
         if (item) owner.items.push(item);
-        if (module === 'folder' || module === 'resource') {
-          owner.items.push({id: target.searchParams.get('id'), title: headingText(node) || '课程课件', type: module, url: target.href});
-        }
       }
     }
     return [...sections.values()];
@@ -198,14 +231,37 @@
     return null;
   }
 
-  function publicSections(document, page, context, sections) {
+  function indexItems(row, page, t) {
+    const items = [];
+    for (const node of row.querySelectorAll('[data-for="cm"], [id^="course-index-cm-"]')) {
+      if (node.closest('.courseindex-section') !== row || node.closest('li[hidden], .hiddenactivity')) continue;
+      const link = node.querySelector('a[data-for="cm_name"], a.courseindex-link');
+      if (!link) continue;
+      const id = node.dataset.id || node.id.match(/^course-index-cm-(\d+)$/)?.[1];
+      const item = linkedActivity(link, page, t);
+      if (item && (!id || item.id === id)) items.push(item);
+      else if (id && node.classList.contains('restrictions') && headingText(link)) {
+        items.push(onlineItem({id, title: headingText(link), restricted: true}));
+      }
+    }
+    return items;
+  }
+
+  function courseIndex(document, page, context, t) {
     const links = [...document.querySelectorAll('.courseindex-section a[data-for="section_title"], .courseindex-section-title a.courseindex-link')];
-    const fromIndex = links.flatMap((link) => {
+    const rows = new Set();
+    return links.flatMap((link) => {
       const row = link.closest('.courseindex-section');
-      if (!row || row.classList.contains('delegated-section') || row.parentElement?.closest('.courseindex-section')) return [];
+      if (!row || rows.has(row)) return [];
+      rows.add(row);
       return [{id: row.dataset.id || row.id, number: row.dataset.number, title: headingText(link),
-        url: sectionPage(link.getAttribute('href'), page, context)}];
+        url: sectionPage(link.getAttribute('href'), page, context), items: indexItems(row, page, t),
+        nested: row.classList.contains('delegated-section') || Boolean(row.parentElement?.closest('.courseindex-section'))}];
     });
+  }
+
+  function publicSections(page, context, sections, index) {
+    const fromIndex = index.filter((entry) => !entry.nested);
     for (const section of sections) {
       const headingLinks = section.heading?.matches('a[href]')
         ? [section.heading] : [...(section.heading?.querySelectorAll('a[href]') ?? [])];
@@ -217,7 +273,41 @@
     return fromIndex;
   }
 
-  function pageReader(document, page, context, request, signal) {
+  function itemKey(item) {
+    if (item.type === 'section') return `section:${item.section.id}`;
+    return item.id ? `activity:${item.id}` : item.url;
+  }
+
+  // Keep the page's order, using shared items to position links found only in the index.
+  function mergeItems(pageItems, indexItems) {
+    const primary = new Set(pageItems.map(itemKey).filter(Boolean));
+    const secondary = new Map();
+    const before = new Map();
+    let pending = [];
+    for (const item of indexItems) {
+      const key = itemKey(item);
+      if (secondary.has(key)) continue;
+      secondary.set(key, item);
+      if (primary.has(key)) {
+        before.set(key, pending);
+        pending = [];
+      } else pending.push(item);
+    }
+
+    const merged = [];
+    const seen = new Set();
+    for (const item of pageItems) {
+      const key = itemKey(item);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      const fromIndex = secondary.get(key);
+      merged.push(...(before.get(key) ?? []));
+      merged.push(fromIndex?.url && !item.url && !item.restricted ? {...item, url: fromIndex.url, module: fromIndex.module} : item);
+    }
+    return [...merged, ...pending];
+  }
+
+  function pageReader(document, page, context, request, signal, t) {
     const reads = new Map();
     return async (url) => {
       if (!url) return [];
@@ -228,7 +318,7 @@
           if (!result.ok || !sectionPage(responseUrl.href, page, context)) return [];
           const template = document.createElement('template');
           template.innerHTML = await result.text();
-          return readDomSections(template.content, responseUrl).filter((section) => section.id !== 'page' || section.items.length);
+          return readDomSections(template.content, responseUrl, t).filter((section) => section.id !== 'page' || section.items.length);
         })());
       }
       try {
@@ -240,7 +330,19 @@
     };
   }
 
-  function stateSections(state, document, page, dom, warnings) {
+  function stateActivityUrl(value, page, module, id) {
+    const url = typeof value === 'string' ? value.replaceAll('&amp;', '&') : '';
+    const match = moduleLink(url, page);
+    if (match && match.id === id && (!module || match.module === module)) return match.target.href;
+    const target = webUrl(url, page);
+    if (target?.origin === page.origin && (module === 'resource' || module === 'folder') && fileRoute.test(target.pathname)) {
+      return target.href;
+    }
+    if (module === 'url' && target && target.origin !== page.origin) return target.href;
+    return undefined;
+  }
+
+  function stateSections(state, document, page, dom, index, warnings, t) {
     const ordered = state.course.sectionlist.map(String);
     const byId = new Map(state.section.map((section) => [String(section.id), section]));
     const modules = new Map(state.cm.map((cm) => [String(cm.id), cm]));
@@ -250,12 +352,14 @@
     function render(id) {
       const source = byId.get(id);
       if (!source || nesting.has(id) || !Array.isArray(source.cmlist)) {
-        warnings.push(`章节 ${id} 的课程结构不可用。`);
+        warnings.push(t(`章节 ${id} 的课程结构不可用。`, `Course structure is unavailable for section ${id}.`));
         return null;
       }
       nesting.add(id);
-      const section = {id, title: plainTitle(source.title, document) || `章节 ${source.number ?? id}`, items: []};
-      const pageItems = dom.find((entry) => sameSection(entry, {id, number: String(source.number ?? '')}))?.items ?? [];
+      const section = {id, title: plainTitle(source.title, document) || t(`章节 ${source.number ?? id}`, `Section ${source.number ?? id}`), items: []};
+      const identity = {id, number: String(source.number ?? '')};
+      const pageItems = mergeItems(dom.find((entry) => sameSection(entry, identity))?.items ?? [],
+        index.find((entry) => sameSection(entry, identity))?.items ?? []);
       const domByActivity = new Map(pageItems.filter((item) => item.id).map((item) => [String(item.id), item]));
       const cmOrder = source.cmlist.map(String);
       const listedActivities = new Set(cmOrder);
@@ -265,7 +369,9 @@
         if (listedActivities.has(String(item.id))) {
           positions.set(String(item.id), pending);
           pending = [];
-        } else if (item.type === 'file' || ((item.type === 'resource' || item.type === 'folder') && !modules.has(String(item.id)))) {
+        } else if (item.type === 'file' || (item.type !== 'section' && !hidden(modules.get(String(item.id)) ?? {}))) {
+          const fromState = modules.get(String(item.id));
+          if (fromState && (String(fromState.sectionid) !== id || unavailable(fromState) && !item.restricted)) continue;
           pending.push(item);
         }
       }
@@ -273,11 +379,20 @@
       for (const cmId of cmOrder) {
         section.items.push(...(positions.get(cmId) ?? []));
         const cm = modules.get(cmId);
+        const fromPage = domByActivity.get(cmId);
         if (!cm) {
-          warnings.push(`「${section.title}」有一项活动未出现在课程状态中。`);
+          if (fromPage) section.items.push(fromPage);
+          else warnings.push(t(`「${section.title}」有一项活动未出现在课程状态中。`, `An activity in “${section.title}” was missing from the course state.`));
           continue;
         }
-        if (unavailable(cm)) continue;
+        const module = cm.module || fromPage?.module;
+        const title = plainTitle(cm.name, document) || fromPage?.title || t('课程活动', 'Course activity');
+        if (unavailable(cm)) {
+          if (!hidden(cm) && (fromPage || enabled(cm.hascmrestrictions))) {
+            section.items.push(onlineItem({id: cmId, module, title, url: fromPage?.url, restricted: true}));
+          }
+          continue;
+        }
         const matchingChild = cm.delegatesectionid ?? state.section.find((child) => (
           String(child.parentsectionid) === id && String(child.itemid) === cmId
         ))?.id;
@@ -286,16 +401,14 @@
           if (child) section.items.push({type: 'section', section: child});
           continue;
         }
-        const fromPage = domByActivity.get(cmId);
-        const title = plainTitle(cm.name, document) || fromPage?.title || '课程活动';
-        const url = webUrl(typeof cm.url === 'string' ? cm.url.replaceAll('&amp;', '&') : '', page)?.href ?? fromPage?.url;
-        if (cm.module === 'resource' || cm.module === 'folder') {
-          section.items.push({id: cmId, type: cm.module, title, url,
+        const url = stateActivityUrl(cm.url, page, module, cmId) ?? fromPage?.url;
+        if (module === 'resource' || module === 'folder') {
+          section.items.push({id: cmId, type: module, module, title, url,
             inlineRoot: fromPage?.inlineRoot, inlineUrl: fromPage?.inlineUrl});
-        } else if (cm.module === 'label') {
-          section.items.push({id: cmId, type: 'text', title, text: fromPage?.text});
+        } else if (module === 'label') {
+          section.items.push({id: cmId, type: 'text', module, title, text: fromPage?.text});
         } else {
-          section.items.push({id: cmId, type: 'online', title, url});
+          section.items.push(onlineItem({id: cmId, module, title, url, restricted: fromPage?.restricted && !url}));
         }
       }
       // Some format versions supply the parent directly, without a matching wrapper module.
@@ -314,13 +427,14 @@
     return ordered.filter((id) => !byId.get(id)?.parentsectionid && !delegated.has(id)).map(render).filter(Boolean);
   }
 
-  archive.discoverCourse = async ({document, url, fetch: request, signal}) => {
+  archive.discoverCourse = async ({document, url, fetch: request, signal, t = (zh) => zh}) => {
     const page = new URL(url);
-    const context = courseContext(document, page);
+    const context = courseContext(document, page, t);
     const warnings = [];
-    const dom = readDomSections(document, page);
-    const advertised = publicSections(document, page, context, dom);
-    const readPage = pageReader(document, page, context, request, signal);
+    const dom = readDomSections(document, page, t);
+    const index = courseIndex(document, page, context, t);
+    const advertised = publicSections(page, context, dom, index);
+    const readPage = pageReader(document, page, context, request, signal, t);
     const state = await readState(document, page, context, request, signal);
 
     if (state?.course.sectionlist.length) {
@@ -336,37 +450,38 @@
         const needsSummary = section.hassummary && !local?.node.querySelector('.summary, .section-summary, [data-for="sectioninfo"]');
         const needsLabels = visibleLabels.some((cm) => String(cm.sectionid) === identity.id
           && !local?.items.some((item) => item.type === 'text' && String(item.id) === String(cm.id)));
-        if (!needsFolder && !needsSummary && !needsLabels) continue;
-        const published = advertised.find((entry) => sameSection(entry, identity));
+        const indexed = index.find((entry) => sameSection(entry, identity));
+        const needsLinks = !local || !local.items.length && section.cmlist?.length && !indexed?.items.length;
+        if (!needsFolder && !needsSummary && !needsLabels && !needsLinks) continue;
+        const published = indexed ?? advertised.find((entry) => sameSection(entry, identity));
         const address = sectionPage(section.sectionurl, page, context) ?? published?.url;
         if (!address || address.href === activeAddress) continue;
         const more = await readPage(address);
-        if (!more.length) warnings.push(`未能读取「${plainTitle(section.title, document) || identity.id}」的分节页面，可能缺少附件。`);
+        if (!more.length) {
+          const title = plainTitle(section.title, document) || identity.id;
+          warnings.push(t(`未能读取「${title}」的分节页面，可能缺少活动或附件。`, `Could not read the page for “${title}”. Some activities or attachments may be missing.`));
+        }
         for (const entry of more) {
           const index = dom.findIndex((part) => sameSection(part, entry));
           if (index < 0) dom.push(entry);
-          else {
-            const extra = dom[index].items.filter((item) => !entry.items.some((fromPage) => fromPage.id === item.id));
-            dom[index] = {...entry, items: [...entry.items, ...extra]};
-          }
+          else dom[index] = {...entry, items: mergeItems(entry.items, dom[index].items)};
         }
       }
-      const sections = stateSections(state, document, page, dom, warnings);
+      const sections = stateSections(state, document, page, dom, index, warnings, t);
       if (sections.length) return {title: context.title, sections, warnings};
     }
 
-    warnings.push('未能验证 Moodle 的完整课程状态，已按课程页面和可见分节链接扫描。');
+    warnings.push(t('未能验证 Moodle 的完整课程状态，已按课程页面和可见分节链接扫描。', 'Could not verify the complete Moodle course state. Scanned the course page and visible section links instead.'));
     const sections = [];
     const activeSectionUrl = sectionPage(page.href, page, context)?.href;
     for (const entry of advertised) {
       const shown = dom.find((item) => sameSection(item, entry));
       const more = entry.url && entry.url.href !== activeSectionUrl && await readPage(entry.url);
       const loaded = more ? more.find((item) => sameSection(item, entry)) ?? (more.length === 1 ? more[0] : null) : null;
-      if (more && !loaded) warnings.push(`未能打开章节「${entry.title || entry.id}」。`);
-      const items = loaded?.items ?? shown?.items ?? [];
-      const additional = shown?.items.filter((candidate) => candidate.type === 'file'
-        && !items.some((item) => item.id === candidate.id)) ?? [];
-      sections.push({id: entry.id, title: entry.title || loaded?.title || '课程章节', items: [...additional, ...items]});
+      if (more && !loaded) warnings.push(t(`未能打开章节「${entry.title || entry.id}」。`, `Could not open section “${entry.title || entry.id}”.`));
+      const items = mergeItems(loaded?.items ?? [], shown?.items ?? []);
+      sections.push({id: entry.id, title: entry.title || loaded?.title || t('课程章节', 'Course section'),
+        items: mergeItems(items, entry.items ?? [])});
     }
     return {title: context.title, sections, warnings};
   };

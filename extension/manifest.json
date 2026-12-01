@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Moodle 课程下载",
+  "name": "__MSG_extensionName__",
   "version": "1",
-  "description": "从当前 Moodle 课程导出按原有章节和文件夹组织的课件 ZIP。",
+  "description": "__MSG_extensionDescription__",
+  "default_locale": "en",
   "permissions": ["activeTab", "scripting", "declarativeContent"],
   "action": {
-    "default_title": "下载本课程",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": "icon.png"
   },
   "icons": {

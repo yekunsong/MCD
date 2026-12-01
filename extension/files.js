@@ -48,12 +48,12 @@
     return !pluginFile(address) && /\/(?:login(?:\/index\.php|\/)?|auth\/(?:saml2|oidc|cas)\/.*)$/i.test(address.pathname);
   }
 
-  function pageProblem(sample) {
+  function pageProblem(sample, t) {
     if (/(?:\bid\s*=\s*["'](?:page-login-[^"']+|login)["']|\bname\s*=\s*["']logintoken["']|\baction\s*=\s*["'][^"']*\/login\/index\.php)/i.test(sample)) {
-      return '登录可能已过期，请重新登录 Moodle。';
+      return t('登录可能已过期，请重新登录 Moodle。', 'Your Moodle session may have expired. Sign in again.');
     }
     if (/\b(?:class|id|data-region)\s*=\s*["'][^"']*\b(?:errorcode|errormessage|page-error|error-message)\b/i.test(sample)) {
-      return 'Moodle 返回了错误页。';
+      return t('Moodle 返回了错误页。', 'Moodle returned an error page.');
     }
     return '';
   }
@@ -82,6 +82,7 @@
   }
 
   async function request(address, options) {
+    const { t } = options;
     options.signal?.throwIfAborted();
     let response;
     try {
@@ -93,25 +94,30 @@
       });
     } catch {
       options.signal?.throwIfAborted();
-      throw new Error('请求未成功，请检查网络、当前登录状态或原链接。');
+      throw new Error(t('请求未成功，请检查网络、当前登录状态或原链接。',
+        'The request failed. Check your connection, Moodle sign-in, or the original link.'));
     }
     const finalUrl = fromSameSite(response.url || address.href, address.href, options.origin);
     if (!finalUrl || loginAddress(finalUrl)) {
       await discardBody(response);
-      throw new Error(finalUrl ? '已返回登录页，请重新登录 Moodle。' : '链接跳转到了其他网站。');
+      throw new Error(finalUrl
+        ? t('已返回登录页，请重新登录 Moodle。', 'Moodle redirected to the sign-in page. Sign in again.')
+        : t('链接跳转到了其他网站。', 'The link redirected to another site.'));
     }
     if (!response.ok || response.status === 204 || response.status === 206) {
       await discardBody(response);
-      throw new Error(`Moodle 未返回完整文件或页面（HTTP ${response.status}）。`);
+      throw new Error(t(`Moodle 未返回完整文件或页面（HTTP ${response.status}）。`,
+        `Moodle did not return a complete file or page (HTTP ${response.status}).`));
     }
     return { response, finalUrl };
   }
 
-  async function readBytes(response, limit, signal) {
+  async function readBytes(response, limit, { signal, t }) {
+    const capacityIssue = t('超出本次下载的剩余容量。', 'This file exceeds the remaining download capacity.');
     const expected = Number(response.headers.get('Content-Length'));
     if (expected > limit) {
       await discardBody(response);
-      throw new Error('超出本次下载的剩余容量。');
+      throw new Error(capacityIssue);
     }
     if (!response.body) return new Uint8Array();
 
@@ -126,7 +132,7 @@
         size += value.byteLength;
         if (size > limit) {
           await reader.cancel();
-          throw new Error('超出本次下载的剩余容量。');
+          throw new Error(capacityIssue);
         }
         chunks.push(value);
       }
@@ -151,12 +157,12 @@
     return plain?.[1]?.replace(/\\(["\\])/g, '$1') ?? plain?.[2]?.trim() ?? '';
   }
 
-  function suggestedName(url, disposition, fallback) {
+  function suggestedName(url, disposition, fallback, t) {
     const plugin = pluginFile(url)?.suffix.at(-1);
     const header = headerFilename(disposition).split(/[/\\]/).at(-1);
     const basename = decodeSegment(url.pathname.split('/').at(-1));
     const name = plugin || header || (basename && !/\.php$/i.test(basename) ? basename : '') || fallback || '';
-    return name.replace(/[/\\]/g, '_').trim() || '下载文件';
+    return name.replace(/[/\\]/g, '_').trim() || t('下载文件', 'Downloaded file');
   }
 
   function findResourceLink(document, base, origin) {
@@ -179,26 +185,29 @@
   }
 
   async function receiveFile(address, item, options, allowWrapper) {
+    const { t } = options;
     const { response, finalUrl } = await request(address, options);
     const type = contentType(response);
     const disposition = response.headers.get('Content-Disposition') ?? '';
-    const name = suggestedName(finalUrl, disposition, item.title);
+    const name = suggestedName(finalUrl, disposition, item.title, t);
     const explicitHtml = /\.x?html?$/i.test(name) && (pluginFile(finalUrl) || /\battachment\b/i.test(disposition) || !allowWrapper);
     const mayBeWrapper = allowWrapper && !explicitHtml;
     const limit = mediaIsHtml(type) && mayBeWrapper ? markupLimit : options.maxBytes;
-    const bytes = await readBytes(response, limit, options.signal);
+    const bytes = await readBytes(response, limit, options);
     const sample = markupSample(bytes, type);
     if (sample !== null) {
-      const problem = pageProblem(sample);
+      const problem = pageProblem(sample, t);
       if (problem) throw new Error(problem);
       if (mayBeWrapper) {
         const page = parseMarkup(options.document, bytes);
         const link = findResourceLink(page, finalUrl.href, options.origin);
         if (link && link.href !== finalUrl.href) return receiveFile(link, item, options, false);
       }
-      if (!explicitHtml) throw new Error('下载链接返回的是网页，未识别到课件文件。');
+      if (!explicitHtml) throw new Error(t('下载链接返回的是网页，未识别到课件文件。',
+        'The download link returned a web page with no recognizable course file.'));
     }
-    if (bytes.byteLength > options.maxBytes) throw new Error('超出本次下载的剩余容量。');
+    if (bytes.byteLength > options.maxBytes) throw new Error(t('超出本次下载的剩余容量。',
+      'This file exceeds the remaining download capacity.'));
     return { path: [name], bytes };
   }
 
@@ -206,19 +215,22 @@
     return root.matches?.(folderSelector) ? root : root.querySelector(folderSelector);
   }
 
-  function folderDirectories(tree) {
+  function folderDirectories(tree, entries) {
     const list = tree.matches?.('ul') ? tree : tree.querySelector(':scope > .filemanager > ul, :scope > ul');
     const root = list?.querySelector(':scope > li');
     const directories = [];
+    const filePaths = new Set(entries.map(({ path }) => JSON.stringify(path)));
 
     // The list's top node represents the activity, which already has a ZIP directory.
     function visit(parent, path) {
       for (const child of parent.querySelectorAll(':scope > ul > li')) {
-        const label = child.querySelector(':scope > .fp-filename-icon .fp-filename, :scope > p');
-        if (!label || label.querySelector('a[href]')) continue;
+        const row = child.querySelector(':scope > .fp-filename-icon, :scope > p, :scope > a[href]');
+        if (!row || row.matches('a[href]') || row.querySelector('a[href]')) continue;
+        const label = row.querySelector('.fp-filename') ?? row;
         const name = label.textContent.trim();
         if (!name || /^\.{1,2}$/.test(name) || /[/\\]/.test(name)) continue;
         const parts = [...path, name];
+        if (filePaths.has(JSON.stringify(parts))) continue;
         directories.push(parts);
         visit(child, parts);
       }
@@ -230,8 +242,8 @@
 
   async function loadFolderPage(address, options) {
     const { response, finalUrl } = await request(address, options);
-    const body = await readBytes(response, markupLimit, options.signal);
-    const problem = pageProblem(decoder.decode(body.subarray(0, 64 * 1024)));
+    const body = await readBytes(response, markupLimit, options);
+    const problem = pageProblem(decoder.decode(body.subarray(0, 64 * 1024)), options.t);
     if (problem) throw new Error(problem);
     return { page: parseMarkup(options.document, body), finalUrl };
   }
@@ -249,7 +261,7 @@
     return pages.get(address.href);
   }
 
-  function folderEntries(tree, base, origin) {
+  function folderEntries(tree, base, origin, t) {
     const entries = [];
     const paths = new Set();
     const issues = [];
@@ -260,12 +272,12 @@
       if (file?.component !== 'mod_folder' || file.area !== 'content') continue;
       const [itemId, ...path] = file.suffix;
       if (!/^\d+$/.test(itemId) || !path.length || path.some(part => !part || /^[.]{1,2}$/.test(part) || /[/\\]/.test(part))) {
-        issues.push('文件夹内有一个无法解析的文件路径。');
+        issues.push(t('文件夹内有一个无法解析的文件路径。', 'A file path in the folder could not be read.'));
         continue;
       }
       originalContext ??= file.context;
       if (file.context !== originalContext) {
-        issues.push('忽略了文件夹树中指向另一活动的链接。');
+        issues.push(t('忽略了文件夹树中指向另一活动的链接。', 'Skipped a folder link that points to another activity.'));
         continue;
       }
       const key = JSON.stringify(path);
@@ -274,12 +286,13 @@
       entries.push({ address, path });
     }
     if (!entries.length && !issues.length && tree.querySelector('a[href]')) {
-      issues.push('文件夹包含当前版本未识别的下载链接。');
+      issues.push(t('文件夹包含当前版本未识别的下载链接。', 'The folder contains an unrecognized download link.'));
     }
     return { entries, issues };
   }
 
   async function collectFolder(item, options) {
+    const { t } = options;
     const files = [];
     const warnings = [];
     const localRoot = item.inlineRoot ?? options.document.getElementById(`module-${item.id}`);
@@ -296,17 +309,18 @@
           tree = original;
           base = result.finalUrl.href;
         } else {
-          warnings.push('未能恢复文件树中的折叠子目录。');
+          warnings.push(t('未能恢复文件树中的折叠子目录。', 'Could not recover the collapsed subfolders.'));
         }
       } catch (error) {
         options.signal?.throwIfAborted();
-        warnings.push(`未能恢复文件树中的折叠子目录。${error.message}`);
+        warnings.push(t(`未能恢复文件树中的折叠子目录。${error.message}`,
+          `Could not recover the collapsed subfolders. ${error.message}`));
       }
     }
 
     if (!tree && item.url) {
       const address = fromSameSite(item.url, base, options.origin);
-      if (!address) return { files, issues: ['文件夹链接不属于当前 Moodle。'] };
+      if (!address) return { files, issues: [t('文件夹链接不属于当前 Moodle。', 'The folder link is outside this Moodle site.')] };
       const { page, finalUrl } = await loadFolderPage(address, options);
       const activity = page.getElementById(`module-${item.id}`);
       const standalone = /\/mod\/folder\/view\.php$/.test(finalUrl.pathname);
@@ -315,8 +329,8 @@
       base = finalUrl.href;
     }
 
-    if (!tree) return { files, issues: ['未找到此 Moodle 文件夹的文件树。'] };
-    const { entries, issues } = folderEntries(tree, base, options.origin);
+    if (!tree) return { files, issues: [t('未找到此 Moodle 文件夹的文件树。', 'No file tree was found for this Moodle folder.')] };
+    const { entries, issues } = folderEntries(tree, base, options.origin, t);
     issues.unshift(...warnings);
     let remaining = options.maxBytes;
     for (const { address, path } of entries) {
@@ -329,18 +343,19 @@
         issues.push(`${path.join('/')} — ${error.message}`);
       }
     }
-    return { files, issues, directories: folderDirectories(tree) };
+    return { files, issues, directories: folderDirectories(tree, entries), fileCount: entries.length };
   }
 
-  archive.collectActivityFiles = async (item, { document, url, fetch, signal, maxBytes }) => {
+  archive.collectActivityFiles = async (item, { document, url, fetch, signal, maxBytes, t = (zh) => zh }) => {
     const current = new URL(url);
     const limit = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : 64 * 1024 * 1024;
-    const options = { document, url: current.href, origin: current.origin, fetch, signal, maxBytes: limit };
+    const options = { document, url: current.href, origin: current.origin, fetch, signal, maxBytes: limit, t };
     try {
       if (item.type === 'folder') return await collectFolder(item, options);
       if (item.type !== 'resource' && item.type !== 'file') return { files: [], issues: [] };
       const address = fromSameSite(item.url, item.inlineUrl ?? options.url, options.origin);
-      if (!address) return { files: [], issues: ['课件链接不属于当前 Moodle，或没有可用的文件链接。'] };
+      if (!address) return { files: [], issues: [t('课件链接不属于当前 Moodle，或没有可用的文件链接。',
+        'The course file link is outside this Moodle site or unavailable.')] };
 
       if (item.type === 'resource' && /\/mod\/resource\/view\.php$/.test(address.pathname)) {
         // The resource handler can direct the current student to the main file itself.

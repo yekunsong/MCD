@@ -1,0 +1,11 @@
+{
+  "extensionName": {
+    "message": "Moodle 课程下载"
+  },
+  "extensionDescription": {
+    "message": "按 Moodle 原有章节和文件夹结构，将课程课件和活动链接导出到 ZIP。"
+  },
+  "actionTitle": {
+    "message": "下载本课程"
+  }
+}
