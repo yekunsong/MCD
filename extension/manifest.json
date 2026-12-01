@@ -8,7 +8,7 @@
   "action": {
     "default_state": "disabled",
     "default_title": "__MSG_actionTitle__",
-    "default_icon": "icon.png"
+    "default_icon": "icon-inactive.png"
   },
   "icons": {
     "128": "icon.png"

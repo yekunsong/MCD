@@ -1,7 +1,9 @@
 'use strict';
 
-const { PageStateMatcher, ShowAction, onPageChanged } = chrome.declarativeContent;
+const { PageStateMatcher, SetIcon, ShowAction, onPageChanged } = chrome.declarativeContent;
 const coursePaths = ['/course/view.php', '/course/section.php'];
+const courseRuleId = 'moodle-course';
+const activeIcon = 'icon.png';
 const launches = new Map();
 const badges = {
   working: ['…', '#1d4ed8'],
@@ -23,7 +25,32 @@ function setStatus(tabId, state, title) {
   void Promise.allSettled(updates);
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+function changeCourseRules(method, entries) {
+  return new Promise((resolve, reject) => {
+    onPageChanged[method](entries, () => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
+    });
+  });
+}
+
+async function courseIconAction() {
+  const response = await fetch(chrome.runtime.getURL(activeIcon));
+  if (!response.ok) throw new Error('Could not load the toolbar icon');
+  const bitmap = await createImageBitmap(await response.blob());
+  try {
+    // ImageData lets the browser construct the declarative action synchronously.
+    const size = 32;
+    const context = new OffscreenCanvas(size, size).getContext('2d');
+    context.drawImage(bitmap, 0, 0, size, size);
+    return new SetIcon({ imageData: { [size]: context.getImageData(0, 0, size, size) } });
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function configureCourseRule() {
   const markers = [
     'body[id^="page-course-view"]',
     'body[id^="page-course-section"]',
@@ -35,14 +62,23 @@ chrome.runtime.onInstalled.addListener(() => {
     css: ['body:not(.notloggedin)', marker],
   })));
 
-  onPageChanged.removeRules(['moodle-course'], () => {
-    if (chrome.runtime.lastError) {
-      console.error(chrome.runtime.lastError.message);
-      return;
-    }
-    onPageChanged.addRules([{ id: 'moodle-course', conditions, actions: [new ShowAction()] }], () => {
-      if (chrome.runtime.lastError) console.error(chrome.runtime.lastError.message);
-    });
+  const rule = { id: courseRuleId, conditions, actions: [new ShowAction()] };
+  await changeCourseRules('removeRules', [courseRuleId]);
+  try {
+    const icon = await courseIconAction();
+    await changeCourseRules('addRules', [{ ...rule, actions: [...rule.actions, icon] }]);
+  } catch {
+    // Preserve the download action with Chromium's native disabled styling.
+    await changeCourseRules('addRules', [rule]);
+    await chrome.action.setIcon({ path: activeIcon });
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => configureCourseRule().catch(console.error));
+chrome.runtime.onStartup.addListener(() => {
+  onPageChanged.getRules([courseRuleId], (rules) => {
+    if (chrome.runtime.lastError || rules[0]?.actions.length !== 1) return;
+    void chrome.action.setIcon({ path: activeIcon }).catch(console.error);
   });
 });
 
