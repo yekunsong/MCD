@@ -2,6 +2,7 @@
   'use strict';
 
   const archive = (globalThis.MoodleCourseArchive ??= {});
+  const login = archive.moodleLogin;
   const folderSelector = '.foldertree, [id^="folder_tree"], [data-region="folder-tree"]';
   const markupLimit = 4 * 1024 * 1024;
   const decoder = new TextDecoder();
@@ -44,18 +45,12 @@
     return template.content;
   }
 
-  function loginAddress(address) {
-    return !pluginFile(address) && /\/(?:login(?:\/index\.php|\/)?|auth\/(?:saml2|oidc|cas)\/.*)$/i.test(address.pathname);
-  }
-
   function pageProblem(sample, t) {
-    if (/(?:\bid\s*=\s*["'](?:page-login-[^"']+|login)["']|\bname\s*=\s*["']logintoken["']|\baction\s*=\s*["'][^"']*\/login\/index\.php)/i.test(sample)) {
-      return t('登录可能已过期，请重新登录 Moodle。', 'Your Moodle session may have expired. Sign in again.');
-    }
+    if (login.markup(sample)) return login.error(t);
     if (/\b(?:class|id|data-region)\s*=\s*["'][^"']*\b(?:errorcode|errormessage|page-error|error-message)\b/i.test(sample)) {
-      return t('Moodle 返回了错误页。', 'Moodle returned an error page.');
+      return new Error(t('Moodle 返回了错误页。', 'Moodle returned an error page.'));
     }
-    return '';
+    return null;
   }
 
   function contentType(response) {
@@ -98,13 +93,17 @@
         'The request failed. Check your connection, Moodle sign-in, or the original link.'));
     }
     const finalUrl = fromSameSite(response.url || address.href, address.href, options.origin);
-    if (!finalUrl || loginAddress(finalUrl)) {
+    if (!finalUrl || login.address(finalUrl)) {
       await discardBody(response);
-      throw new Error(finalUrl
-        ? t('已返回登录页，请重新登录 Moodle。', 'Moodle redirected to the sign-in page. Sign in again.')
-        : t('链接跳转到了其他网站。', 'The link redirected to another site.'));
+      if (finalUrl) throw login.error(t);
+      throw new Error(t('链接跳转到了其他网站。', 'The link redirected to another site.'));
     }
     if (!response.ok || response.status === 204 || response.status === 206) {
+      if ([401, 403].includes(response.status) && mediaIsHtml(contentType(response))) {
+        const body = await readBytes(response, markupLimit, options).catch(() => null);
+        options.signal?.throwIfAborted();
+        if (body && login.markup(decoder.decode(body.subarray(0, 64 * 1024)))) throw login.error(t);
+      }
       await discardBody(response);
       throw new Error(t(`Moodle 未返回完整文件或页面（HTTP ${response.status}）。`,
         `Moodle did not return a complete file or page (HTTP ${response.status}).`));
@@ -197,7 +196,7 @@
     const sample = markupSample(bytes, type);
     if (sample !== null) {
       const problem = pageProblem(sample, t);
-      if (problem) throw new Error(problem);
+      if (problem) throw problem;
       if (mayBeWrapper) {
         const page = parseMarkup(options.document, bytes);
         const link = findResourceLink(page, finalUrl.href, options.origin);
@@ -244,7 +243,7 @@
     const { response, finalUrl } = await request(address, options);
     const body = await readBytes(response, markupLimit, options);
     const problem = pageProblem(decoder.decode(body.subarray(0, 64 * 1024)), options.t);
-    if (problem) throw new Error(problem);
+    if (problem) throw problem;
     return { page: parseMarkup(options.document, body), finalUrl };
   }
 
@@ -298,6 +297,7 @@
     const localRoot = item.inlineRoot ?? options.document.getElementById(`module-${item.id}`);
     let base = item.inlineUrl ?? options.url;
     let tree = localRoot && folderTree(localRoot);
+    let loginRequired = false;
 
     if (tree?.querySelector('.ygtvitem')) {
       try {
@@ -313,6 +313,7 @@
         }
       } catch (error) {
         options.signal?.throwIfAborted();
+        loginRequired = error.name === 'MoodleLoginRequired';
         warnings.push(t(`未能恢复文件树中的折叠子目录。${error.message}`,
           `Could not recover the collapsed subfolders. ${error.message}`));
       }
@@ -334,6 +335,7 @@
     issues.unshift(...warnings);
     let remaining = options.maxBytes;
     for (const { address, path } of entries) {
+      if (loginRequired) break;
       try {
         const file = await receiveFile(address, item, { ...options, maxBytes: remaining }, false);
         remaining -= file.bytes.byteLength;
@@ -341,9 +343,11 @@
       } catch (error) {
         options.signal?.throwIfAborted();
         issues.push(`${path.join('/')} — ${error.message}`);
+        loginRequired = error.name === 'MoodleLoginRequired';
       }
     }
-    return { files, issues, directories: folderDirectories(tree, entries), fileCount: entries.length };
+    return { files, issues, directories: folderDirectories(tree, entries), fileCount: entries.length,
+      ...(loginRequired ? { loginRequired } : {}) };
   }
 
   archive.collectActivityFiles = async (item, { document, url, fetch, signal, maxBytes, t = (zh) => zh }) => {
@@ -365,7 +369,8 @@
       return { files: [file], issues: [] };
     } catch (error) {
       signal?.throwIfAborted();
-      return { files: [], issues: [error.message] };
+      return { files: [], issues: [error.message],
+        ...(error.name === 'MoodleLoginRequired' ? { loginRequired: true } : {}) };
     }
   };
 })();

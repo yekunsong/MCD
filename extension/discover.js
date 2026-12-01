@@ -13,6 +13,12 @@
   const enabled = (value) => [true, 1, '1', 'true'].includes(value);
   const hidden = (activity) => disabled(activity.visible) || enabled(activity.stealth);
   const unavailable = (activity) => hidden(activity) || disabled(activity.uservisible);
+  const login = archive.moodleLogin = {
+    address: (url) => !fileRoute.test(url.pathname)
+      && /\/(?:login(?:\/index\.php|\/)?|auth\/(?:saml2|oidc|cas)\/.*)$/i.test(url.pathname),
+    markup: (html) => /<(?:body\b[^>]*\sid\s*=\s*["']page-login-[^"']+["']|input\b[^>]*\sname\s*=\s*["']logintoken["'])/i.test(html),
+    error: (t) => Object.assign(new Error(t('请重新登录 Moodle。', 'Sign in to Moodle again.')), {name: 'MoodleLoginRequired'}),
+  };
 
   function webUrl(value, base) {
     if (typeof value !== 'string' || !value.trim() || value.trim().startsWith('#')) return null;
@@ -84,7 +90,7 @@
     return '';
   }
 
-  async function readState(document, page, context, request, signal) {
+  async function readState(document, page, context, request, signal, t) {
     const key = pageSessionKey(document, page, context.root);
     if (!key) return null;
     const endpoint = new URL(`${context.root}/lib/ajax/service.php`, page.origin);
@@ -103,14 +109,23 @@
         }]),
         signal,
       });
+      const target = webUrl(response.url, page);
+      if (target?.origin === page.origin && login.address(target)) throw login.error(t);
+      if (/html/i.test(response.headers?.get('Content-Type') ?? '')) {
+        if (login.markup((await response.text()).slice(0, 64 * 1024))) throw login.error(t);
+        return null;
+      }
       if (!response.ok) return null;
-      const [result] = await response.json();
+      const payload = await response.json();
+      const result = Array.isArray(payload) ? payload[0] : payload;
+      if (result?.error && (result.exception?.errorcode ?? result.errorcode) === 'servicerequireslogin') throw login.error(t);
       if (!result || result.error) return null;
       const state = typeof result.data === 'string' ? JSON.parse(result.data) : result.data;
       return Array.isArray(state?.course?.sectionlist) && Array.isArray(state.section) && Array.isArray(state.cm)
         && (!state.course.id || String(state.course.id) === context.courseId) ? state : null;
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (error?.name === 'MoodleLoginRequired') throw error;
       return null;
     }
   }
@@ -315,16 +330,21 @@
         reads.set(url.href, (async () => {
           const result = await request(url.href, {mode: 'same-origin', credentials: 'same-origin', signal});
           const responseUrl = new URL(result.url || url.href);
-          if (!result.ok || !sectionPage(responseUrl.href, page, context)) return [];
+          if (responseUrl.origin === page.origin && login.address(responseUrl)) throw login.error(t);
+          if (!sectionPage(responseUrl.href, page, context)) return [];
+          const html = await result.text();
+          if (login.markup(html.slice(0, 64 * 1024))) throw login.error(t);
+          if (!result.ok) return [];
           const template = document.createElement('template');
-          template.innerHTML = await result.text();
+          template.innerHTML = html;
           return readDomSections(template.content, responseUrl, t).filter((section) => section.id !== 'page' || section.items.length);
         })());
       }
       try {
         return await reads.get(url.href);
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
+        if (error?.name === 'MoodleLoginRequired') throw error;
         return [];
       }
     };
@@ -429,13 +449,14 @@
 
   archive.discoverCourse = async ({document, url, fetch: request, signal, t = (zh) => zh}) => {
     const page = new URL(url);
+    if (login.address(page) || /^page-login-/.test(document.body?.id ?? '')) throw login.error(t);
     const context = courseContext(document, page, t);
     const warnings = [];
     const dom = readDomSections(document, page, t);
     const index = courseIndex(document, page, context, t);
     const advertised = publicSections(page, context, dom, index);
     const readPage = pageReader(document, page, context, request, signal, t);
-    const state = await readState(document, page, context, request, signal);
+    const state = await readState(document, page, context, request, signal, t);
 
     if (state?.course.sectionlist.length) {
       const found = (id) => dom.some((entry) => entry.items.some((item) => item.id === id && item.inlineRoot));

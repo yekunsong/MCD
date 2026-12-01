@@ -7,6 +7,7 @@
   const maxFileBytes = 256 * 1024 * 1024;
   const downloadable = new Set(['resource', 'folder', 'file']);
   const panelId = 'moodle-course-archive-status';
+  const signInAgain = t('请重新登录 Moodle。', 'Sign in to Moodle again.');
   const safeError = (error, fallback) => error instanceof Error && error.name !== 'TypeError' && error.message
     ? error.message
     : fallback;
@@ -108,6 +109,15 @@
     return { aside, message, button };
   }
 
+  function updateStatus(status, state, title) {
+    status.textContent = title;
+    try {
+      globalThis.chrome?.runtime?.sendMessage?.({ type: 'moodleExportStatus', state, title })?.catch(() => {});
+    } catch {
+      // When the extension reloads, the page can still finish its export.
+    }
+  }
+
   function save(blob, name) {
     const address = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -139,10 +149,10 @@
     return path.split('/').map(encodeURIComponent).join('/');
   }
 
-  function wrapIndex(title, sections, issues) {
+  function wrapIndex(title, summary, sections, warnings) {
     const caption = escapeHtml(t('章节与活动', 'Sections and activities'));
-    const notes = issues.length ? `<h2>${escapeHtml(t('下载缺项或扫描提示', 'Missing files and scan notes'))}</h2><ul>${
-      issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')
+    const notes = warnings.length ? `<h2>${escapeHtml(t('扫描提示', 'Scan notes'))}</h2><ul>${
+      warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join('')
     }</ul>` : '';
     return `<!doctype html>
 <html lang="${code === 'zh' ? 'zh-CN' : 'en'}">
@@ -150,7 +160,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>body{max-width:52rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif}li{margin:.35rem 0}a{overflow-wrap:anywhere}.detail{display:block;padding-left:1rem}</style>
-<main><h1>${escapeHtml(title)}</h1><h2>${caption}</h2>${sections.join('\n')}${notes}</main>
+<main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(summary)}</p><h2>${caption}</h2>${sections.join('\n')}${notes}</main>
 </html>`;
   }
 
@@ -161,12 +171,12 @@
     if (item.type !== 'folder') return name;
     const normalized = value => printable(value).normalize('NFC').replace(/\.zip$/i, '').toLowerCase();
     // A Folder wrapping only its identically named ZIP adds no useful level.
-    return result.fileCount === 1 && !result.issues.length && !result.directories?.length
+    return result.fileCount === 1 && !result.loginRequired && !result.issues.length && !result.directories?.length
       && normalized(name) === normalized(item.title) ? name : '';
   }
 
   async function exportCourse(status, signal) {
-    status.textContent = t('正在识别课程和章节…', 'Discovering the course and its sections…');
+    updateStatus(status, 'working', t('正在识别课程和章节…', 'Discovering the course and its sections…'));
     const context = {
       document,
       url: location.href,
@@ -186,11 +196,11 @@
     const root = archive.directory('', course.title);
     const lines = [printable(course.title), t('章节与活动', 'Sections and activities'), ''];
     const html = ['<ol>'];
-    const issues = [...course.warnings];
+    const counts = { files: 0, links: 0, restricted: 0, unrecognized: 0, downloadIssues: 0 };
     const total = course.sections.reduce((sum, section) => sum + countActivities(section), 0);
     let processed = 0;
-    let saved = 0;
     let remainingBytes = maxFileBytes;
+    let loginRequired = false;
 
     const label = (index, title) => `${String(index + 1).padStart(3, '0')} - ${title}`;
     const displayPath = (path) => path.slice(root.length);
@@ -210,32 +220,50 @@
 
         const title = printable(item.title);
         lines.push(`${indent}  ${activityIndex + 1}. ${title}`);
+        const addNote = (note) => {
+          lines.push(`${indent}     ${note}`);
+          detail(escapeHtml(note));
+        };
         if (!downloadable.has(item.type)) {
           const url = publicLink(item.url);
           html.push(`<li>${url ? htmlLink(url, title) : escapeHtml(title)}`);
           if (item.text && printable(item.text) !== title) {
-            lines.push(`${indent}     ${printable(item.text)}`);
-            detail(escapeHtml(printable(item.text)));
+            addNote(printable(item.text));
           }
           if (url) {
             lines.push(`${indent}     ${url}`);
             archive.file(directory, label(activityIndex, `${title}.url`), encoder.encode(`[InternetShortcut]\r\nURL=${url}\r\n`));
           }
           if (item.restricted) {
-            const note = t('此活动在 Moodle 中受到访问限制。', 'This activity has access restrictions in Moodle.');
-            lines.push(`${indent}     ${note}`);
-            detail(escapeHtml(note));
+            counts.restricted++;
+            addNote(t('此活动在 Moodle 中受到访问限制。', 'This activity has access restrictions in Moodle.'));
+          } else if (url) {
+            counts.links++;
+          } else if (item.type === 'online') {
+            counts.unrecognized++;
+            addNote(t('未识别到此活动的入口。', 'No link was recognized for this activity.'));
           }
           html.push('</li>');
           continue;
         }
 
         html.push(`<li>${escapeHtml(title)}`);
+        const addDownloadIssue = (issue) => {
+          counts.downloadIssues++;
+          addNote(issue);
+        };
+        if (loginRequired) {
+          addDownloadIssue(t('登录失效后跳过下载。', 'Download skipped after the Moodle session expired.'));
+          html.push('</li>');
+          continue;
+        }
+        if (!processed) updateStatus(status, 'working', t('正在下载课件…', 'Downloading course files…'));
         processed++;
         status.textContent = t(`正在下载课件活动 ${processed}/${total} · ${title}`, `Downloading activity ${processed}/${total} · ${title}`);
         try {
           const result = await app.collectActivityFiles(item, { ...context, maxBytes: remainingBytes });
           signal.throwIfAborted();
+          loginRequired = Boolean(result.loginRequired);
           const subdirectories = result.directories ?? [];
           if (result.files.length || subdirectories.length) {
             const directZip = singleZipName(item, result);
@@ -244,7 +272,7 @@
             for (const path of subdirectories) archive.folderPath(destination, path);
             for (const { path, bytes } of result.files) {
               if (bytes.byteLength > remainingBytes) {
-                issues.push(`${section.title} / ${title}: ${t('超过本次 256 MiB 大小上限。', 'Exceeds the 256 MiB download limit.')}`);
+                addDownloadIssue(t('超过本次 256 MiB 大小上限。', 'Exceeds the 256 MiB download limit.'));
                 continue;
               }
               const pathInZip = grouped
@@ -253,22 +281,24 @@
               lines.push(`${indent}     ${displayPath(pathInZip)}`);
               detail(htmlLink(fileLink(displayPath(pathInZip)), path.at(-1)));
               remainingBytes -= bytes.byteLength;
-              saved++;
+              counts.files++;
             }
-          } else if (!result.issues.length) {
+          } else if (!result.issues.length && !loginRequired) {
             if (item.type === 'folder') {
               const emptyFolder = archive.directory(directory, label(activityIndex, item.title));
               const note = t('（空文件夹）', ' (empty folder)');
               lines.push(`${indent}     ${displayPath(emptyFolder)}${note}`);
               detail(escapeHtml(note));
             } else {
-              issues.push(`${section.title} / ${title}: ${t('未找到文件。', 'No file found.')}`);
+              addDownloadIssue(t('未找到文件。', 'No file found.'));
             }
           }
-          for (const issue of result.issues) issues.push(`${section.title} / ${title}: ${issue}`);
+          for (const issue of result.issues) addDownloadIssue(issue);
+          if (loginRequired && !result.issues.length) addDownloadIssue(signInAgain);
         } catch (error) {
           signal.throwIfAborted();
-          issues.push(`${section.title} / ${title}: ${safeError(error, t('下载失败。', 'Download failed.'))}`);
+          loginRequired = error?.name === 'MoodleLoginRequired';
+          addDownloadIssue(safeError(error, loginRequired ? signInAgain : t('下载失败。', 'Download failed.')));
         }
         html.push('</li>');
       }
@@ -278,22 +308,31 @@
 
     for (const [index, section] of course.sections.entries()) await sectionAt(section, root, '', index);
     html.push('</ol>');
-    if (!course.sections.length) throw new Error(issues[0] || t('没有识别到课程章节。请打开课程首页后再试。', 'No sections found. Open the course homepage and try again.'));
-    if (!saved) lines.push(t('本次未下载到课件文件。', 'No course files were downloaded.'));
-    if (issues.length) lines.push('', t('下载缺项或扫描提示', 'Missing files and scan notes'), ...issues.map(issue => `- ${issue}`));
+    const warnings = course.warnings;
+    if (!course.sections.length) throw new Error(warnings[0] || t('没有识别到课程章节。请打开课程首页后再试。', 'No sections found. Open the course homepage and try again.'));
+    const { files, links, restricted, unrecognized, downloadIssues } = counts;
+    const summary = t(
+      `已归档文件 ${files} · 在线链接 ${links} · 受限活动 ${restricted} · 未识别入口 ${unrecognized} · 下载提示 ${downloadIssues} · 扫描提示 ${warnings.length}`,
+      `Files in ZIP ${files} · Online links ${links} · Restricted activities ${restricted} · Unrecognized links ${unrecognized} · Download issues ${downloadIssues} · Scan notes ${warnings.length}`,
+    );
+    const partial = loginRequired || unrecognized > 0 || downloadIssues > 0 || warnings.length > 0;
+    lines.splice(1, 0, summary, '');
+    if (!files) lines.push(t('本次未下载到课件文件。', 'No course files were downloaded.'));
+    if (warnings.length) lines.push('', t('扫描提示', 'Scan notes'), ...warnings.map(warning => `- ${warning}`));
 
     const indexName = t('课程目录.html', 'Course index.html');
     archive.file(root, t('课程目录.txt', 'Course index.txt'), encoder.encode(`\uFEFF${lines.join('\r\n')}\r\n`));
-    archive.file(root, indexName, encoder.encode(wrapIndex(course.title, html, issues)));
-    status.textContent = t('正在生成 ZIP…', 'Creating the ZIP…');
+    archive.file(root, indexName, encoder.encode(wrapIndex(course.title, summary, html, warnings)));
+    updateStatus(status, 'working', t('正在生成 ZIP…', 'Creating the ZIP…'));
     // Render the update before the synchronous ZIP directory and CRC calculation.
     await new Promise(resolve => setTimeout(resolve, 0));
     signal.throwIfAborted();
     const zip = app.createZip(archive.entries);
-    save(zip, `${safeName(course.title)}${issues.length ? t('（有缺项）', ' (partial)') : ''}.zip`);
-    status.textContent = issues.length
-      ? t(`ZIP 已交给浏览器。已保存 ${saved} 个课件，有 ${issues.length} 项提示，详见 ${indexName}。`, `ZIP sent to your browser. ${saved} files and ${issues.length} notes. See ${indexName}.`)
-      : t(`ZIP 已交给浏览器。包含 ${saved} 个课件。`, `ZIP sent to your browser with ${saved} course files.`);
+    save(zip, `${safeName(course.title)}${partial ? t('（有缺项）', ' (partial)') : ''}.zip`);
+    const handedOff = t('ZIP 已交给浏览器。', 'ZIP sent to your browser.');
+    const details = partial ? t(` 详情见 ${indexName}。`, ` See ${indexName}.`) : '';
+    const state = loginRequired ? 'login' : partial ? 'partial' : 'ready';
+    updateStatus(status, state, `${handedOff} ${summary}${details}${loginRequired ? ` ${signInAgain}` : ''}`);
   }
 
   if (app.running) {
@@ -307,9 +346,13 @@
   ui.button.onclick = () => controller.abort();
   window.addEventListener('pagehide', () => controller.abort(), { once: true, signal: controller.signal });
   void exportCourse(ui.message, controller.signal).catch((error) => {
-    ui.message.textContent = controller.signal.aborted
-      ? t('下载已取消。', 'Download cancelled.')
-      : safeError(error, t('下载未完成。请确认 Moodle 已登录，刷新课程页后重试。', 'Download did not finish. Check that you are signed in, refresh the course page and try again.'));
+    const state = controller.signal.aborted ? 'cancelled' : error?.name === 'MoodleLoginRequired' ? 'login' : 'error';
+    const title = {
+      cancelled: t('下载已取消。', 'Download cancelled.'),
+      login: signInAgain,
+      error: t('下载未完成。请确认 Moodle 已登录，刷新课程页后重试。', 'Download did not finish. Check that you are signed in, refresh the course page and try again.'),
+    }[state];
+    updateStatus(ui.message, state, state === 'cancelled' ? title : safeError(error, title));
   }).finally(() => {
     controller.abort();
     app.running = false;

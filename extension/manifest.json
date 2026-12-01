@@ -6,6 +6,7 @@
   "default_locale": "en",
   "permissions": ["activeTab", "scripting", "declarativeContent"],
   "action": {
+    "default_state": "disabled",
     "default_title": "__MSG_actionTitle__",
     "default_icon": "icon.png"
   },

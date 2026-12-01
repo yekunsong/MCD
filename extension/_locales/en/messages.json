@@ -6,6 +6,12 @@
     "message": "Save course files and activity links in a ZIP organized by Moodle's sections and folders."
   },
   "actionTitle": {
-    "message": "Download this course"
+    "message": "Moodle course download (available on course pages)"
+  },
+  "actionWorking": {
+    "message": "Starting the course download…"
+  },
+  "actionStartFailed": {
+    "message": "Could not start the download. Refresh the Moodle course page and try again."
   }
 }
